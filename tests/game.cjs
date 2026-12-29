@@ -1,0 +1,115 @@
+const fs=require("fs"),{JSDOM}=require("jsdom"),cv=require("@napi-rs/canvas"),assert=require('node:assert/strict');
+const dir=__dirname+'/../dist/';
+const screenshots=process.env.SCREENSHOTS==='1';
+if(screenshots)fs.mkdirSync(__dirname+'/screenshots',{recursive:true});
+const code=f=>fs.readFileSync(dir+f,'utf8');
+const G=require(dir+'ballgame.js');
+for(let bases=0;bases<8;bases++){
+ for(let dist=1;dist<=4;dist++){
+  const game=new G;game.bases=bases;
+  const move=[0,...[1,2,3].filter(i=>bases&(1<<(i-1)))].map(i=>i+dist);
+  assert.equal(game.advance(dist),move.filter(b=>b>=4).length);
+  assert.equal(game.bases,move.filter(b=>b<4).reduce((a,n)=>a|(1<<n-1),0));
+ }
+ const game=new G;game.bases=bases;
+ for(let i=0;i<4;i++)game.take(true);
+ assert.equal(game.bases,[1,3,3,7,5,7,7,7][bases]);assert.equal(game.runs,bases===7?1:0);
+}
+let g=new G();for(let i=0;i<9;i++)g.take(false);assert.ok(g.over&&!g.won);
+g=new G;g.runs=3;for(let i=0;i<9;i++)g.take(false);assert.ok(g.extra());assert.equal(g.inning,10);assert.equal(g.bases,2);
+g.land({bases:2,feet:302});assert.ok(g.over&&g.won);
+console.log("PASS all base advances, walks, strikeouts, extras and walk-off");
+(async()=>{
+const assets={};
+for(let f of fs.readdirSync(dir).filter(f=>f.endsWith('.webp')))assets[f]=await cv.loadImage(dir+f);
+for(const [width,height,reduced=false] of [[1280,720],[390,844],[844,390],[360,740,true]]){
+ const {window:win}=new JSDOM(code('index.html'),{url:'https://example.org',runScripts:'outside-only',pretendToBeVisual:true});
+ const d=win.document, $=id=>d.getElementById(id),canvas=cv.createCanvas(width,height);
+ win.HTMLCanvasElement.prototype.getContext=()=>canvas.getContext('2d');
+ const element=d.createElement.bind(d);
+ d.createElement=(tag,...args)=>tag==='canvas'?cv.createCanvas(1,1):element(tag,...args);
+ win.innerHeight=height;win.innerWidth=width;win.matchMedia=q=>({matches:reduced&&q.includes('reduced-motion')});
+ win.requestAnimationFrame=()=>1;win.cancelAnimationFrame=()=>{};
+ $('hud').getBoundingClientRect=()=>({bottom:width===390?67:76});
+ win.Ballgame=G;
+ win.eval(code('rack.js')+'\nwindow.BatRack=BatRack;');
+ let patched=code('game.js').replace(/const ready=Promise.all[\s\S]*?catch\(\(\)=>false\);/,`for(const [key,img] of Object.entries(window.assets))art[key.split('.')[0]]=img;const ready=Promise.resolve(true);`);
+ assert.equal(patched.includes("new Image"),false);
+ win.assets=assets;win.eval(patched.replace(/\}\)\(\);\s*$/, `
+const singe=scorchedFielder;
+scorchedFielder=(...args)=>{window.sootCount++;singe(...args)};
+window.qa={advance,draw,get phase(){return phase},get state(){return state},get match(){return game},get pitch(){return pitch},get flight(){return fly},get elapsed(){return elapsed},get wait(){return waiting},forceStrike:()=>pitch.wide=false,forceBall:()=>pitch.wide=true};
+})();`));
+ const q=win.qa;
+ const frame=(sec=0,name)=>{for(let i=0;i<Math.round(sec*200);i++)q.advance(.005);q.draw();if(screenshots&&name)fs.writeFileSync(__dirname+'/screenshots/test-'+width+name+'.jpg',canvas.toBuffer('image/jpeg',90))};
+ const key=code=>d.dispatchEvent(new win.KeyboardEvent("keydown",{code,key:code,bubbles:true,cancelable:true}));
+ const toPitch=()=>{for(let i=0;q.phase!=='pitch'&&i<1400;i++)q.advance(.005);assert.equal(q.phase,'pitch')};
+ const confirmBat=async (i=0)=>{
+  assert.equal(q.state,'locker');$('rack').children[i].click();$('equip').click();await new Promise(r=>setImmediate(r));
+  assert.equal(q.state,'play');assert.equal(q.match.bat,i);
+ };
+ $('rules').click();assert.equal(q.state,'rules');$('other').click();$('play').click();
+ $('rack').children[5].click();assert.equal($('equip').disabled,true);$('equip').click();assert.equal(q.state,'locker');
+ key('ArrowRight');assert.equal($('rack').children[0].getAttribute('aria-pressed'),'true');
+ key('Escape');assert.equal(q.state,'home');$('play').click();await confirmBat();
+ assert.equal(q.state,"play");frame(3.57,'ready');assert(q.wait);
+ key("KeyP");assert.equal(q.state,'pause');$('action').click();assert.equal(q.state,'play');
+ key("Space");assert.equal(q.phase,"contact");frame(.07,'hit');frame(.88,'diamond');frame(1.02,'result');assert.equal(q.match.runs,1);
+ toPitch();q.forceBall();frame(q.pitch.duration+.29);assert.equal(q.match.balls,1);
+ toPitch();q.forceStrike();frame(q.pitch.duration*.54,'pitch');key('Space');frame(q.pitch.duration*.55+.34);assert.equal(q.match.strikes,1);
+ for(let i=0;i<3;i++){toPitch();q.forceStrike();frame(q.pitch.duration);key('Space');frame(2)}
+ frame(1.5);assert.equal(q.state,'end');assert.ok(q.match.won);assert.equal(+win.localStorage.getItem('fudel.career'),q.match.points);$('action').click();await confirmBat();assert.equal(q.match.runs,0);
+ toPitch();frame(2);key("Space");frame(2);
+ for(let i=0;i<9;i++){toPitch();q.forceStrike();frame(q.pitch.duration+.24)}
+ frame(1.45);assert.equal(q.state,'end');assert.ok(!q.match.won);
+ for(const [early,name,targets,bases] of [[.66,'single',2,1],[.31,'double',1,2],[.92,'caught',0,0],[0,'homer',0,4]]){
+  $('play').click();await confirmBat();
+  toPitch();frame(q.pitch.duration-early*q.pitch.window);key('Space');
+  assert.equal(q.phase,'contact');frame(.27);assert.equal(q.phase,'fly');
+  for(let i=0;q.phase==='fly'&&i<350;i++)q.advance(.005);
+  assert.equal(q.phase,'result');assert.equal(q.flight.blast,!!targets);
+  assert.equal(q.flight.bases,bases);assert.equal(q.match.outs,Number(!bases));
+  assert.equal(q.match.homers,Number(bases===4));
+  assert.equal($('callout').classList.contains('low'),!!targets);
+  win.sootCount=0;frame(.18,name+'Pop');assert.equal(win.sootCount,targets);
+  frame(.29,name+'Fade');key('KeyP');assert.equal(q.state,'pause');$('action').click();
+  win.sootCount=0;frame(.5,name+'End');assert.equal(win.sootCount,targets);
+  win.sootCount=0;frame(.63);assert.equal(q.phase,'ready');assert.equal(win.sootCount,0);
+ }
+ const up=code=>d.dispatchEvent(new win.KeyboardEvent("keyup",{code,key:code,bubbles:true}));
+ $('field').setPointerCapture=()=>{};
+ const point=(type,id,x,y)=>$('field').dispatchEvent(new win.PointerEvent(type,{pointerId:id,pointerType:'touch',isPrimary:id===1,clientX:x,clientY:y,button:0,bubbles:true,cancelable:true}));
+ const u=Math.min(width*1.23,height);
+ for(const [pos,move] of [[-.24,'left'],[-.13,'bunt'],[-.02,'right']]){
+   $('play').click();await confirmBat();toPitch();frame(1.55);
+   point('pointerdown',1,width/2+pos*u,height*.932);assert.equal(q.phase,'pitch');
+   point('pointerdown',2,width/2,height/2);assert.equal(q.flight.move,move);
+   point('pointerup',1,width/2+pos*u,height*.932);
+ }
+ for(const [input,side] of [['KeyS','left'],['KeyK','right'],['KeyB','bunt']]){
+   $('play').click();await confirmBat(1);toPitch();frame(1.55);
+   key(input);frame(0,side+'Stance');key('Space');up(input);assert.equal(q.flight.move,side);
+   if(side==='bunt'){assert(q.flight.bunt&&!q.flight.home);assert.equal(q.flight.bases,1);assert(q.flight.toY>.7)}
+   else assert(side==='left'?q.flight.toX<.4:q.flight.toX>.6);
+   frame(.65,side+'Flight');frame(1.1);assert.equal(q.phase,'result');
+   toPitch();q.forceStrike();frame(q.pitch.duration);key('Space');assert.equal(q.flight.move,'');
+ }
+ $('play').click();await confirmBat(2);toPitch();frame(1.55);key('KeyB');key('KeyP');$('action').click();key('Space');assert(!q.flight.bunt);
+ for(let i=0;i<4;i++){
+  $('play').click();await confirmBat();toPitch();frame(1.55);key('Space');frame(2);
+  for(let j=0;j<3;j++){toPitch();q.forceStrike();frame(q.pitch.duration);key('Space');frame(2)}
+  frame(1.5);assert.equal(q.state,'end');
+ }
+ for(let i=0;i<6;i++){
+   $('play').click();await confirmBat(i);frame(3.5,'bat'+i);
+ }
+ key('Space');frame(2);
+ for(let j=0;j<3;j++){toPitch();q.forceStrike();frame(q.pitch.duration);key('Space');frame(2)}
+ frame(1.5,'orbit');assert.equal(q.phase,'orbit');frame(1,'orbitHit');assert(q.flight.returned);
+ frame(1.8);assert.equal(q.state,'end');assert.equal(win.localStorage.getItem('fudel.bat'),'5');
+ console.log('PASS rack, career, secret moves, key release, satellite');
+ win.close();
+ console.log('PASS '+width+' : miss radius (2, 1), catch and homer (0), pause, reset'+(reduced?' with reduced motion':''));
+ console.log('PASS '+width+' x '+height+' : play / pause / hit / take / win / replay / loss');
+}
+})().catch(e=>{console.log(e.stack);process.exit(1)});

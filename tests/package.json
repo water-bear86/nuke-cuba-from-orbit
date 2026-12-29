@@ -1,0 +1,11 @@
+{
+  "name": "orbital-baseball-tests",
+  "private": true,
+  "scripts": {
+    "test": "node game.cjs"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "jsdom": "31.3.0"
+  }
+}

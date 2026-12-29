@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05043d">
+<title>Nuke Cuba From Orbit | Play Ball</title>
+<meta name="description" content="Down 3-0 in the bottom of the ninth. Fudel bats. Tremp fields. Toly calls it. America pitches from orbit.">
+<meta property="og:title" content="Nuke Cuba From Orbit">
+<meta property="og:description" content="Fudel at bat. Tremp in the outfield. Toly behind the plate. America pitches from orbit.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://nuke-cuba-from-orbit.vercel.app/duel.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="ball.svg">
+<link rel="preload" href="matchup.webp" as="image">
+<link rel="preload" href="press.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+<defs>
+<symbol id="cup" viewBox="0 0 20 20"><path fill="#f8921b" d="M4 1h12v2h4v6h-2v2h-4v1h-2v3h3v2H5v-2h3v-3H6v-1H2V9H0V3h4zm0 4H2v3h2v1h1zm12 0-1 4h1V8h2V5z"/><path fill="#ffdf34" d="M4 1h12v2h-2v6h-2v2H8V9H6V3H4zM9 11h2v5H9zM4 16h12v2H4z"/><path fill="#fff9d7" d="M6 1h8v1H6zM7 3h2v5H7zM5 16h4v1H5z"/></symbol>
+<symbol id="volume" viewBox="0 0 24 24"><path fill="currentColor" d="M1 9h4V7h2V5h2V3h3v18H9v-2H7v-2H5v-2H1zM15 8h2v2h2v4h-2v2h-2zM18 4h2v2h2v3h2v6h-2v3h-2v2h-2v-3h2v-3h1v-4h-1V7h-2z"/></symbol>
+<symbol id="mute" viewBox="0 0 24 24"><path fill="currentColor" d="M1 9h4V7h2V5h2V3h3v18H9v-2H7v-2H5v-2H1zM15 8h3v2h2V8h3v3h-2v2h2v3h-3v-2h-2v2h-3v-3h2v-2h-2z"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path fill="currentColor" d="M4 3h6v18H4zM14 3h6v18h-6z"/></symbol>
+<symbol id="help" viewBox="0 0 24 24"><path fill="currentColor" d="M6 2h12v2h2v7h-3v2h-3v3h-4v-5h3V9h3V6H8v3H4V4h2zM10 18h4v4h-4z"/></symbol>
+</defs>
+</svg>
+<main id="game" data-view="home">
+  <div id="cover">
+    <div class="poster"></div>
+    <canvas id="sky" aria-hidden="true"></canvas>
+    <section class="intro" aria-label="Title screen">
+      <h1><canvas id="logo" width="670" height="498" role="img" aria-label="Nuke Cuba From Orbit">Nuke Cuba From Orbit</canvas></h1>
+      <button class="play" id="play"><img src="ball.svg" alt="">Play Ball</button>
+      <button id="rules" class="small">How to play</button>
+    </section>
+    <footer class="disclaimer"><strong>Satire.</strong> Dont nuke anyone, we wouldnt endorse that behaviour.</footer>
+  </div>
+  <section id="locker" hidden aria-labelledby="selectHeading">
+    <button id="leaveRack" class="small">‹ Back</button>
+    <div class="loadout">
+      <h2 id="selectHeading">Select your bat</h2>
+      <div id="career"></div>
+      <div id="rack" role="group" aria-label="Bat rack"></div>
+      <div class="spec" aria-live="polite">
+        <h3 id="batName"></h3>
+        <div id="perk"></div>
+      </div>
+      <button id="equip" class="play"></button>
+    </div>
+  </section>
+  <div id="field" hidden>
+    <canvas id="arena" aria-label="Bat for Fudel against Tremp. Tap or press space in the green ring. Take wide pitches."></canvas>
+    <div id="hud" aria-label="Scoreboard">
+      <div class="teams"><div>Tremp <b>3</b></div><div>Fudel <b id="runs">0</b></div></div>
+      <div class="situation"><span id="inning">BOT 9</span><div class="bases" id="bases"><i></i><i></i><i></i></div></div>
+      <div class="counts"><span id="count">0-0</span><span id="outs">0 OUT</span></div>
+    </div>
+    <div id="callout" aria-live="polite"><strong></strong><span></span></div>
+    <div id="prompt"></div>
+  </div>
+  <div id="best"><svg><use href="#cup"/></svg> <span>Best</span><b id="record">000000</b></div>
+  <div id="tools">
+    <button class="square" id="audio" aria-label="Mute sound" aria-pressed="false"><svg><use href="#volume"/></svg></button>
+    <button class="square" id="stop" aria-label="Pause" hidden><svg><use href="#pause"/></svg></button>
+  </div>
+  <div id="shade" hidden>
+   <section id="dialog" role="dialog" aria-modal="true" aria-labelledby="heading">
+    <div id="eyebrow"></div>
+    <h2 id="heading"></h2>
+    <div id="copy"></div>
+    <button id="action" class="play"></button>
+    <button id="other" class="small"></button>
+    <button id="back" class="small" hidden>Title screen</button>
+   </section>
+  </div>
+</main>
+<script src="title.js"></script>
+<script src="ballgame.js"></script><script src="rack.js"></script><script src="game.js"></script>
+</body></html>
