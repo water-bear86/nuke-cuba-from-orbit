@@ -36,8 +36,7 @@ In ranked play the server sends one pitch at a time and scores a swing when it a
 
 | Per completed match | SOL | Share of both entries |
 | --- | ---: | ---: |
-| Winner | 1.50 | 75% |
-| Hill pot | 0.44 | 22% |
+| Winner | 1.94 | 97% |
 | House | 0.06 | 3% |
 | Loser | 0 | 0% |
 
@@ -45,11 +44,11 @@ The longest active winning streak holds the crown. Each ranked win adds one. Los
 
 **Challenge king** invites the current king to play for the same fixed entry. The king can accept, decline or sit out. Beating the king ends their streak. Whoever has the longest surviving streak gets the crown, including a player who sat out that match.
 
-Hold the crown for 60 consecutive minutes to collect the pot on top of your match winnings. Defending successfully keeps the timer running. A takeover restarts it and carries the pot forward. Streaks last until a loss or the end of the contest. After a full hold, the payout locks in, standings clear and the next winner starts a fresh contest.
+The crown is for bragging rights. Your streak holds while you sit out, however long that takes. Only losing or forfeiting a ranked game breaks it. Each match pays the winner directly after the 3% house fee.
 
 ### Mainnet and custody
 
-The server holds entries in a dedicated signing wallet and pays prizes automatically. A signed entry requires both players. The match fee applies once and the hill winner receives the full pot. Mainnet is separate from all earlier test results. Free 1v1 and practice stay available when ranked entries are closed.
+The server holds entries in a dedicated signing wallet and pays prizes automatically. A signed entry requires both players. The fee applies once per match, including extra innings. Mainnet is separate from all earlier test results. Free 1v1 and practice stay available when ranked entries are closed.
 
 Wallet addresses and transaction receipts are public. Keep your browser session to resume play or answer bids. A match remains open if neither player finishes. Server timing prevents uploading a fabricated score sheet, but automated swings and colluding wallets remain possible. The game uses a server wallet and a private ledger. It has no independent escrow or dispute resolution.
 
@@ -69,7 +68,7 @@ Ranked entries require a dedicated, backed-up Mainnet signer controlled by the o
 
 By default the vault retains the house share, with payout network fees paid from its balance. If a separate `PVP_HOUSE_ADDRESS` receives the full fee alongside the match prize, the vault needs its own SOL reserve for network fees and minimum balance. The ledger pins both addresses. Changing either requires reconciling outstanding balances and migrating the ledger.
 
-Set a random server-only `CRON_SECRET` for production. The every-minute Vercel cron in [vercel.json](dist/vercel.json) checks the crown deadline and pending transactions. The server saves the signed transaction before sending. An expired withdrawal with no confirmed outcome requires manual reconciliation. Check the recorded signature on the network before any intervention.
+Set a random server-only `CRON_SECRET` for production. The every-minute Vercel cron in [vercel.json](dist/vercel.json) processes forfeits and pending match payments. The server saves the signed transaction before sending. An expired withdrawal with no confirmed outcome requires manual reconciliation. Check the recorded signature on the network before any intervention.
 
 ## Tests
 

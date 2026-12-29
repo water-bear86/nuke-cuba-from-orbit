@@ -84,7 +84,7 @@ class ChallengeLobby {
     },500);
   }
   menu(){
-    const {king,pot,leaders,last,own,bids,open,latest,enabled}=this.info;
+    const {king,leaders,own,bids,open,latest,enabled}=this.info;
     const buttons=[];
     const lastId=this.read('last');
     if(own.length)buttons.push(['Your match',()=>this.open(own[0].id),'play']);
@@ -96,27 +96,27 @@ class ChallengeLobby {
     if(lastId)buttons.push(['Last duel',()=>this.open(lastId)]);
     if(latest.length)buttons.push(['Receipts',()=>this.matches('RESULTS',latest)]);
     buttons.push(['Rules',()=>this.rules()]);
+    const {entry,prize,house}=this.info.terms;
     const amount=value=>(value/1e9).toFixed(2);
     this.show('KING OF THE HILL',`
      <div class="lineup throne">
        <div class="champ"><svg aria-hidden="true"><use href="#cup"/></svg><strong>${king?king.name:'VACANT'}</strong>
         <b>${king?king.streak+' IN A ROW':'OPEN'}</b></div>
-       <div class="prize"><div>Hill pot<strong>${amount(pot)} SOL</strong></div>
-        <div>${king?.mine?'Your hold':'Hold time'}<time>${king?this.remaining(king.ends):'60:00'}</time></div></div>
+       <div class="prize"><div>Entry each<strong>${amount(entry)} SOL</strong></div>
+        <div>Winner takes<strong>${amount(prize)} SOL</strong></div></div>
        <div class="note">SOLANA MAINNET · ${enabled?'RANKED':'ENTRIES CLOSED'}</div>
        ${leaders.slice(0,3).map((x,i)=>'<div class="stat"><span>'+(i+1)+'. '+x.name+(x.king?' ★':'')+'</span><b>'+x.streak+' straight</b></div>').join('')}
      </div>
-     <p>${king?.mine?'Keep playing or sit tight. Your clock keeps ticking.':'Longest winning streak takes the crown. Hold it for 60 minutes.'}</p>
-     <p class="note">1 SOL each · 1.50 winner · 0.44 pot · 0.06 house (3%)</p>
-     ${last?'<p>Last pot · '+last.name+' · '+amount(last.amount)+' SOL '+(last.paid?this.receipt(last.paid):'pending')+'</p>':''}
+     <p>${king?.mine?'You hold the crown. Keep winning or sit tight.':'Win the most in a row to take the crown. One loss resets your streak.'}</p>
+     <p class="note">House fee · ${amount(house)} SOL (3%)</p>
      ${enabled?'':'<p>Ranked entries are closed. Free play is open.</p>'}
      <div class="nameSlot"></div>`,buttons);
     this.nameBox();
     const first=this.card.querySelector('#actions .alt');
     const lastAlt=this.card.querySelectorAll('#actions .alt');
     if(first)lastAlt[lastAlt.length-1].after(document.createElement('br'));
-    const fingerprint=({king,pot,own,bids,open,leaders,last,latest,enabled})=>JSON.stringify({king,pot,own,bids,open,leaders,last,latest,enabled});
-    this.follow(king?.ends,async rev=>{
+    const fingerprint=({king,own,bids,open,leaders,latest,enabled})=>JSON.stringify({king,own,bids,open,leaders,latest,enabled});
+    this.follow(null,async rev=>{
       const fresh=await this.request('lobby');
       if(rev!==this.version||this.busy===rev||this.card.querySelector('input')===document.activeElement)return;
       if(fingerprint(fresh)!==fingerprint(this.info)){this.info=fresh;this.menu()}
@@ -133,10 +133,9 @@ class ChallengeLobby {
     this.show('THE RULES',`<div class="lineup">
       <p>Same bat, same six pitches. Uncaught hits count in feet. Equal score? One pitch each until someone wins.</p>
       <p>After the first player posts a score, the other has five minutes to reply or forfeits.</p>
-      <p><strong>Ranked · Mainnet only</strong><br>Both players sign for 1 SOL. The host also pays the network fee. The server times each swing as it arrives. Lag can affect hits. The winner gets 1.50, the pot gets 0.44, the house keeps 0.06 (3%).</p>
-      <p>Longest active streak wins the crown. Lose once and your streak resets. First to reach a streak leads if scores match.</p>
-      <p>Only a takeover restarts the timer. Defend or go offline. After 60 minutes the pot pays out and the standings reset.</p>
-      <p class="note">Challenge the king to end their streak. The king can pass. The longest surviving streak always leads, even if it belongs to someone else. Free games never affect the pot.</p>
+      <p><strong>Ranked · Mainnet only</strong><br>Both players sign for 1 SOL. The host also pays the network fee. The server times each swing as it arrives. Lag can affect hits. The winner gets 1.94 SOL. The house keeps 0.06 SOL (3%).</p>
+      <p>The longest active winning streak holds the crown. A loss or forfeit resets your streak. Equal streaks go to whoever got there first.</p>
+      <p class="note">Challenge the king to end their streak. The king can pass. The longest surviving streak always leads, even if it belongs to someone else. Sitting out and free games leave your streak intact.</p>
     </div>`,[['Back to hill',()=>this.open()]]);
   }
   nameBox(){
@@ -155,7 +154,7 @@ class ChallengeLobby {
     const heading=bid?'SEAT BATTLE':room&&!sol?'BEAT '+room.players[0].score.feet+' FT':'HEAD TO HEAD';
     const list=this.wallets();
     const rules=sol?`<p><strong>1 SOL EACH · MAINNET ONLY</strong></p>
-      <p>1.50 to the winner · 0.44 to the hill · 0.06 to the house (3%)</p>
+      <p>1.94 SOL to the winner · 0.06 SOL to the house (3%)</p>
       ${bid?'<p>Beat the king to break their streak. The longest active streak gets the crown.</p>':''}
       <p class="note">Real SOL. The game holds funds and pays out automatically. Sign in first, then both players approve entry. Unanswered offers expire free after five minutes.</p>
       ${list.length?'<select aria-label="Solana wallet"></select>':'<p>Open in a Solana wallet browser with Mainnet enabled.</p>'}`:
@@ -268,7 +267,7 @@ class ChallengeLobby {
     if(final){
       if(data.forfeit)detail+='<p>'+players[1-winner].name+' ran out of time.</p>';
       if(sol){
-        detail+='<p><strong>'+players[winner].name+' wins 1.50 SOL</strong><br>+0.44 to the hill · 0.06 house (3%)</p>';
+        detail+='<p><strong>'+players[winner].name+' wins 1.94 SOL</strong><br>House fee · 0.06 SOL (3%)</p>';
         detail+='<p>'+data.streak+' in a row for '+players[winner].name+'.</p>';
         if(data.crowned)detail+='<p>'+data.crowned+' takes the crown!</p>';
         detail+=data.paid?this.receipt(data.paid):'<p class="note">Payout pending…</p>';
@@ -278,7 +277,7 @@ class ChallengeLobby {
     }else if(phase==='closed'){
       detail='<p>Entry closed. No duel funded.</p>';
     }else if(phase==='sign'&&seat>=0){
-      detail='<p>Each player deposits 1 real SOL into the game vault. The host pays the entry network fee.</p><p>1.50 winner · 0.44 pot · 0.06 house (3%)</p>';
+      detail='<p>Each player deposits 1 real SOL into the game vault. The host pays the entry network fee.</p><p>1.94 SOL winner · 0.06 SOL house (3%)</p>';
       if(data.signed)detail+='<p>Signed. Waiting for the other player…</p>';
       else buttons.push(['Approve 1 SOL',rev=>this.sign(data,rev),'play']);
       end=data.expires;poll=true;

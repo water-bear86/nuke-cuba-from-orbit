@@ -229,7 +229,9 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  $('versus').click();await tick();
  assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/KING OF THE HILL/);
  assert.match($('hillCard').textContent,/SOLANA MAINNET/);
- assert($('hillCard').textContent.includes('0.44 pot · 0.06 house (3%)'));
+ assert($('hillCard').textContent.includes('Winner takes1.94 SOL'));
+ assert($('hillCard').textContent.includes('House fee · 0.06 SOL (3%)'));
+ assert.doesNotMatch($('hillCard').textContent,/hold time|pot|60:00|0[.]44/i);
  assert.doesNotMatch($('hillCard').textContent,/Play 1 SOL|DEVNET/);
  const clickPvP=async label=>{
    const button=Array.from($('actions').querySelectorAll('button')).find(x=>x.textContent===label);
@@ -306,6 +308,7 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  await tick();
  assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/YOU WIN/);
  assert.match($('hillCard').textContent,/1 in a row for ALEX/);
+ assert.match($('hillCard').textContent,/ALEX wins 1[.]94 SOL/);
  assert.equal(duel.winner,0);assert.equal(duel.players[0].score.feet,2850);
  console.log('PASS ranked server pitch sequence, one live swing per pitch, result and streak');
  $('leaveHill').click();assert.equal(q.state,'home');

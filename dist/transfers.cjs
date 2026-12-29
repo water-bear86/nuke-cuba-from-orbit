@@ -7,7 +7,7 @@ const {compileTransaction,getTransactionEncoder,getTransactionDecoder}=require('
 const {createTransactionMessage,setTransactionMessageFeePayer,setTransactionMessageLifetimeUsingBlockhash,appendTransactionMessageInstructions}=require('@solana/transaction-messages');
 const bs58=require('bs58').default;
 
-const ENTRY=1_000_000_000,PRIZE=1_500_000_000,HOUSE=ENTRY*2*3/100,POT=ENTRY*2-PRIZE-HOUSE;
+const ENTRY=1_000_000_000,HOUSE=ENTRY*2*3/100,PRIZE=ENTRY*2-HOUSE;
 const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const SYSTEM='11111111111111111111111111111111',MEMO='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 function check(ok,message,status=400){if(!ok)throw Object.assign(new Error(message),{status})}
@@ -57,7 +57,7 @@ function treasury(request=rpc,key,house){
     check(await request('getGenesisHash',[])===GENESIS,'Mainnet identity check failed.',503);
   }
   // A separate fee recipient leaves no balance to cover outgoing fees.
-  // Preserve the pot and all outstanding player liabilities when admitting a match.
+  // Preserve all outstanding match liabilities when admitting a match.
   async function ready(book){
     await network();
     if(!house||house===vault)return;
@@ -67,7 +67,7 @@ function treasury(request=rpc,key,house){
     ]);
     const games=Object.values(book.rooms).filter(r=>r.phase==='play').length;
     const jobs=Object.values(book.jobs).filter(j=>!j.paid);
-    const due=jobs.reduce((v,j)=>v+j.amount+(j.kind==='duel'?HOUSE:0),book.pot+games*ENTRY*2);
+    const due=jobs.reduce((v,j)=>v+j.amount+HOUSE,games*ENTRY*2);
     const reserve=rent+100000*(games+jobs.length+2);
     check(Number.isSafeInteger(due+reserve)&&balance.value>=due+reserve,'Vault fee reserve unavailable.',503);
   }
@@ -96,12 +96,11 @@ function treasury(request=rpc,key,house){
     }
   }
   async function withdrawal(job){
+    check(job.kind==='duel'&&job.amount===PRIZE,'Invalid settlement.',409);
     const hash=await latest();
-    check(job.kind==='duel'?job.amount===PRIZE:job.kind==='crown'&&job.amount>0&&job.amount%POT===0,
-      'Invalid settlement.',409);
     const payouts=[{from:vault,to:job.to,amount:job.amount}];
-    // Send the optional house cut alongside the prize. A crown never pays a second fee.
-    if(job.kind==='duel'&&house&&house!==vault)payouts.push({from:vault,to:house,amount:HOUSE});
+    // Send the optional house cut alongside the prize.
+    if(house&&house!==vault)payouts.push({from:vault,to:house,amount:HOUSE});
     const tx=compile(payouts,hash,job.kind+' '+job.id);
     const sig=sign(null,tx.messageBytes,secret);
     return {hash,withdrawal:true,sig:bs58.encode(sig),wire:encode({...tx,signatures:{[vault]:sig}})};
@@ -123,4 +122,4 @@ function treasury(request=rpc,key,house){
   }
   return {vault,house:house||vault,ready,latest,height,authorize,advance,withdrawal,entry:room=>encode(deposit(room))};
 }
-module.exports={ENTRY,PRIZE,POT,HOUSE,GENESIS,check,prove,treasury,rpc};
+module.exports={ENTRY,PRIZE,HOUSE,GENESIS,check,prove,treasury,rpc};
