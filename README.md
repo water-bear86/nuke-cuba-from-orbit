@@ -30,7 +30,7 @@ Open [PvP](https://www.nukecubafromorbit.com/?pvp=1). Both players get the same 
 - **Ranked 1v1** uses Solana Mainnet only. Each player approves 1 SOL in a single shared transaction. The host pays the entry network fee. Offers expire after five minutes. An ignored offer costs nothing.
 - **Practice** lets you try the pitches solo. Free games and practice leave ranked streaks and career points alone.
 
-In ranked play the server sends one pitch at a time and scores a swing when it arrives. Network latency affects the timing. Once a player finishes an inning, the opponent has five minutes to finish or forfeit. For a free invitation this clock starts when the guest joins. If neither player has submitted the extra pitch, the match stays open.
+In ranked play the server sends one pitch at a time and scores a swing when it arrives. Network latency affects the timing. Once a player finishes an inning, the opponent has five minutes to finish or forfeit. For a free invitation this clock starts when the guest joins. Equal scores go to sudden death for as long as the match is active.
 
 ### King of the Hill
 
@@ -46,11 +46,21 @@ The longest active winning streak holds the crown. Each ranked win adds one. Los
 
 The crown is for bragging rights. Your streak holds while you sit out, however long that takes. Only losing or forfeiting a ranked game breaks it. Each match pays the winner directly after the 3% house fee.
 
-### Mainnet and custody
+### Player-funded escrow
 
-The server holds entries in a dedicated signing wallet and pays prizes automatically. A signed entry requires both players. The fee applies once per match, including extra innings. Mainnet is separate from all earlier test results. Free 1v1 and practice stay available when ranked entries are closed.
+Ranked entries stay closed until a verified Mainnet program and result signer are configured. Free 1v1 and practice remain open. The [program](escrow/src/lib.rs) has been exercised locally in LiteSVM. It has not been independently audited.
 
-Wallet addresses and transaction receipts are public. Keep your browser session to resume play or answer bids. A match remains open if neither player finishes. Server timing prevents uploading a fabricated score sheet, but automated swings and colluding wallets remain possible. The game uses a server wallet and a private ledger. It has no independent escrow or dispute resolution.
+Both players sign the same entry transaction. It locks exactly 1 SOL each in a separate program-owned account for the match. The host pays the entry network fee. The referee needs no SOL and has no withdrawal instruction. The game server still decides who won. A dishonest referee could favor either player or withhold a result. Server timing cannot prevent automated swings or collusion.
+
+The winner signs **Claim 1.94 SOL** and pays the network fee. The program checks the referee and winning player signatures, pays only the winning wallet and sends the 0.06 SOL house share in the same transaction. A claim must land before the displayed deadline, set to 24 hours from matchup. Keep your browser session to resume, see receipts or answer bids. Addresses and receipts are public.
+
+After the deadline, unclaimed escrow can only return 1 SOL to each player. No house fee applies. This also covers an interrupted game. A recorded win still counts for the crown. Choose **Refund both** from the result screen. The caller pays the network fee. If the site is unavailable, find the escrow address in the entry transaction and run the following with the dependencies installed.
+
+```sh
+node escrow/refund.cjs ESCROW_ADDRESS YOUR_PLAYER_ADDRESS
+```
+
+This builds an unsigned Mainnet transaction from the escrow account itself. Verify the two original recipients, then sign and send the base64 transaction with a compatible wallet before its blockhash expires. The command takes public addresses only. Re-run it for a fresh blockhash. The program allows anyone to trigger this fixed refund after expiry.
 
 ## Run locally
 
@@ -64,19 +74,18 @@ Open [localhost:8000](http://localhost:8000/).
 
 For online play, deploy `dist/` as the Vercel project root with no framework preset. Connect a private Blob store to the project, which supplies `BLOB_READ_WRITE_TOKEN` to `api/pvp.js`. Keep this variable on the server. For local multiplayer development, use `vercel dev` inside `dist/` with a separate private test store.
 
-Ranked entries require a dedicated, backed-up Mainnet signer controlled by the operator. The production function reads `PVP_MAINNET_KEY` as base64 PKCS#8 Ed25519 DER. Keep signing material in server-only secret storage. Never commit it or use a personal wallet. A missing signer disables deposits. Preview deployments ignore signing keys. `PVP_MAINNET_RPC` selects an HTTPS endpoint. The server checks Mainnet identity before requesting a blockhash and broadcasting transactions.
+The production function needs `PVP_ESCROW_PROGRAM` for an immutable loader-v3 program matching the pinned build, `PVP_HOUSE_ADDRESS` set to `7kr6QQYM4aTQNindD5XwEGYpUS3cv5UyUx22ReYen9Q`, and an isolated, unfunded Ed25519 result key in `PVP_REFEREE_KEY` (server-only base64 PKCS#8 DER). Never use a player or house key. Preview deployments ignore these settings. `PVP_MAINNET_RPC` optionally selects an HTTPS endpoint. The server checks genesis, upgrade authority and executable bytes before opening entries. The ledger binds the program, referee and house. Leave these identities stable while matches are active.
 
-By default the vault retains the house share, with payout network fees paid from its balance. If a separate `PVP_HOUSE_ADDRESS` receives the full fee alongside the match prize, the vault needs its own SOL reserve for network fees and minimum balance. The ledger pins both addresses. Changing either requires reconciling outstanding balances and migrating the ledger.
-
-Set a random server-only `CRON_SECRET` for production. The every-minute Vercel cron in [vercel.json](dist/vercel.json) processes forfeits and pending match payments. The server saves the signed transaction before sending. An expired withdrawal with no confirmed outcome requires manual reconciliation. Check the recorded signature on the network before any intervention.
+Set a random server-only `CRON_SECRET` for production. The every-minute Vercel cron in [vercel.json](dist/vercel.json) processes forfeits and retries signed transactions. The server persists signatures before broadcasting. A claim or refund closes the match account.
 
 ## Tests
 
-The optional test suite uses Node.js and npm. It simulates gameplay at desktop and phone sizes, including reduced motion, scoring, catches, bat unlocks and replay. The PvP tests use LiteSVM to exercise signed transactions, balance changes, repeat submissions, offline settlement and overtime without network funds.
+The optional test suite uses Node.js, npm and Solana platform-tools v1.54. Set SBF_TOOLS to the platform-tools directory if installed outside the default Solana cache. It simulates gameplay at desktop and phone sizes, including reduced motion, scoring, catches, bat unlocks and replay. The PvP tests use LiteSVM to exercise signed transactions, balance changes, repeat submissions, offline settlement and overtime without network funds.
 
 ```sh
 npm --prefix dist ci
 npm --prefix tests ci
+./escrow/build.sh --locked
 npm --prefix tests test
 ```
 

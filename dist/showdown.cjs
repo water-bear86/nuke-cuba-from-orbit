@@ -1,11 +1,11 @@
 'use strict';
 const {randomBytes,createHash}=require('node:crypto');
-const {treasury,rpc:mainnet,check}=require('./transfers.cjs');
+const {escrow,rpc:mainnet,check}=require('./transfers.cjs');
 const {league}=require('./crown.cjs');
 const {name,score,start,submit,summary,forfeit,TURN,DAY}=require('./rounds.cjs');
 const tag=value=>createHash('sha256').update(value).digest('hex');
-function handler(store,rpc=mainnet,clock=Date.now,key,house){
-  const ranked=league(store,treasury(rpc,key,house),clock);
+function handler(store,rpc=mainnet,clock=Date.now,key,house,program){
+  const ranked=league(store,escrow(rpc,key,house,program),clock);
   return async function run(body,id){
     const {action,room:code,mode}=body;
     const now=clock(),day=Math.floor(now/DAY),practiceSeed=parseInt(tag('practice-'+day).slice(0,8),16);

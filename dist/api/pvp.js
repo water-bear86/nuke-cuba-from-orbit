@@ -31,7 +31,7 @@ const run=handler({
     }
     check(false,'Someone else just finished. Retry.',409);
   }
-},undefined,Date.now,production?process.env.PVP_MAINNET_KEY:undefined,production?process.env.PVP_HOUSE_ADDRESS:undefined);
+},undefined,Date.now,production?process.env.PVP_REFEREE_KEY:undefined,production?process.env.PVP_HOUSE_ADDRESS:undefined,production?process.env.PVP_ESCROW_PROGRAM:undefined);
 module.exports=async function pvp(req,res){
   res.setHeader('Cache-Control','private, no-store');
   try{

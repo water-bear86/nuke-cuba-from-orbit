@@ -1,0 +1,200 @@
+#![no_std]
+use pinocchio::{
+    cpi::{invoke, invoke_signed, Seed, Signer},
+    error::ProgramError as E,
+    instruction::{InstructionAccount as Meta, InstructionView as Ix},
+    sysvars::{clock::Clock, Sysvar},
+    AccountView, Address, ProgramResult,
+};
+pinocchio::program_entrypoint!(process_instruction, 6);
+pinocchio::no_allocator!();
+pinocchio::nostd_panic_handler!();
+
+mod system {
+    pub const ID: pinocchio::Address = pinocchio::Address::new_from_array([0; 32]);
+}
+// 7kr6QQYM4aTQNindD5XwEGYpUS3cv5UyUx22ReYen9Q
+const HOUSE: Address = Address::new_from_array([
+    1, 187, 15, 234, 184, 51, 0, 80, 61, 69, 4, 203, 138, 93, 159, 114, 194, 222, 1, 107, 246, 144,
+    217, 42, 126, 164, 222, 237, 34, 88, 65, 147,
+]);
+const STAKE: u64 = 1_000_000_000;
+const CUT: u64 = 60_000_000;
+const PRIZE: u64 = 2 * STAKE - CUT;
+const SIZE: usize = 120;
+
+fn deposit(p: &AccountView, pot: &AccountView) -> ProgramResult {
+    if !p.is_signer() {
+        return Err(E::MissingRequiredSignature);
+    }
+    if !p.owned_by(&system::ID) || !p.is_data_empty() {
+        return Err(E::InvalidAccountData);
+    }
+    let mut bytes = [0u8; 12];
+    bytes[..4].copy_from_slice(&2u32.to_le_bytes());
+    bytes[4..].copy_from_slice(&STAKE.to_le_bytes());
+    invoke(
+        &Ix {
+            program_id: &system::ID,
+            accounts: &[
+                Meta::writable_signer(p.address()),
+                Meta::writable(pot.address()),
+            ],
+            data: &bytes,
+        },
+        &[p, pot],
+    )
+}
+
+fn initialize(pot: &AccountView, program: &Address, seeds: &[Seed]) -> ProgramResult {
+    // Allocate after both transfers so pre-existing dust cannot block a match.
+    let allocate = |data: &[u8]| {
+        invoke_signed(
+            &Ix {
+                program_id: &system::ID,
+                accounts: &[Meta::writable_signer(pot.address())],
+                data,
+            },
+            &[pot],
+            &[Signer::from(seeds)],
+        )
+    };
+    let mut alloc = [0u8; 12];
+    alloc[..4].copy_from_slice(&8u32.to_le_bytes());
+    alloc[4..].copy_from_slice(&(SIZE as u64).to_le_bytes());
+    allocate(&alloc)?;
+    let mut assign = [0u8; 36];
+    assign[..4].copy_from_slice(&1u32.to_le_bytes());
+    assign[4..].copy_from_slice(program.as_ref());
+    allocate(&assign)
+}
+
+fn credit(p: &mut AccountView, amount: u64) -> ProgramResult {
+    p.set_lamports(
+        p.lamports()
+            .checked_add(amount)
+            .ok_or(E::ArithmeticOverflow)?,
+    );
+    Ok(())
+}
+
+// instruction: action | match id (12) | refund unix seconds (8 LE)
+// The two signatures bind both players, the referee and the exact expiry.
+fn process_instruction(
+    program: &Address,
+    accounts: &mut [AccountView],
+    data: &[u8],
+) -> ProgramResult {
+    if data.len() != 21 || data[0] > 3 {
+        return Err(E::InvalidInstructionData);
+    }
+    let [pot, a, b, judge, house, sys] = accounts else {
+        return Err(E::NotEnoughAccountKeys);
+    };
+    if sys.address() != &system::ID || !sys.executable() || house.address() != &HOUSE {
+        return Err(E::IncorrectProgramId);
+    }
+    if !pot.is_writable()
+        || !a.is_writable()
+        || !b.is_writable()
+        || a.executable()
+        || b.executable()
+        || judge.executable()
+        || house.executable()
+    {
+        return Err(E::InvalidAccountData);
+    }
+    let parties = [
+        pot.address(),
+        a.address(),
+        b.address(),
+        judge.address(),
+        house.address(),
+        sys.address(),
+        program,
+    ];
+    for (i, key) in parties.iter().enumerate() {
+        if parties[..i].contains(key) {
+            return Err(E::InvalidArgument);
+        }
+    }
+    let mut time = [0; 8];
+    time.copy_from_slice(&data[13..]);
+    let expiry = i64::from_le_bytes(time);
+    let now = Clock::get()?.unix_timestamp;
+    let (expected, bump) = Address::try_find_program_address(
+        &[
+            b"duel",
+            &data[1..],
+            a.address().as_ref(),
+            b.address().as_ref(),
+            judge.address().as_ref(),
+        ],
+        program,
+    )
+    .ok_or(E::InvalidSeeds)?;
+    if pot.address() != &expected {
+        return Err(E::InvalidSeeds);
+    }
+    let mut record = [0u8; SIZE];
+    record[..4].copy_from_slice(b"NCF1");
+    record[4..24].copy_from_slice(&data[1..]);
+    record[24..56].copy_from_slice(a.address().as_ref());
+    record[56..88].copy_from_slice(b.address().as_ref());
+    record[88..].copy_from_slice(judge.address().as_ref());
+    if data[0] == 0 {
+        if !pot.owned_by(&system::ID) || !pot.is_data_empty() {
+            return Err(E::AccountAlreadyInitialized);
+        }
+        let window = expiry.checked_sub(now).ok_or(E::ArithmeticOverflow)?;
+        if !(85800..=87000).contains(&window) {
+            return Err(E::InvalidArgument);
+        }
+        deposit(a, pot)?;
+        deposit(b, pot)?;
+        initialize(
+            pot,
+            program,
+            &[
+                Seed::from(b"duel"),
+                Seed::from(&data[1..]),
+                Seed::from(a.address().as_ref()),
+                Seed::from(b.address().as_ref()),
+                Seed::from(judge.address().as_ref()),
+                Seed::from(&[bump]),
+            ],
+        )?;
+        pot.try_borrow_mut()?.copy_from_slice(&record);
+        return Ok(());
+    }
+    if !pot.owned_by(program) || pot.data_len() != SIZE || *pot.try_borrow()? != record {
+        return Err(E::InvalidAccountData);
+    }
+    let extra = pot
+        .lamports()
+        .checked_sub(2 * STAKE)
+        .ok_or(E::InsufficientFunds)?;
+    if data[0] == 3 {
+        if now < expiry {
+            return Err(E::InvalidArgument);
+        }
+        credit(a, STAKE)?;
+        credit(b, STAKE)?;
+    } else {
+        if now >= expiry || !house.is_writable() {
+            return Err(E::InvalidArgument);
+        }
+        let winner = if data[0] == 1 { &mut *a } else { &mut *b };
+        if !judge.is_signer() || !winner.is_signer() {
+            return Err(E::MissingRequiredSignature);
+        }
+        credit(winner, PRIZE)?;
+        credit(house, CUT)?;
+    }
+    if extra > 0 {
+        credit(a, extra)?
+    }
+    pot.set_lamports(0);
+    pot.try_borrow_mut()?.fill(0);
+    pot.close()
+}

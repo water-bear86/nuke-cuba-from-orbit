@@ -8,14 +8,14 @@ const {getTransactionDecoder,getTransactionEncoder}=load('@solana/transactions')
 const {getCompiledTransactionMessageDecoder}=load('@solana/transaction-messages');
 const {handler}=require('../dist/showdown.cjs');
 const {BOOK,empty,reconcile,settle}=require('../dist/crown.cjs');
-const {ENTRY,PRIZE,HOUSE,GENESIS,treasury}=require('../dist/transfers.cjs');
+const {ENTRY,PRIZE,HOUSE,GENESIS,FEE_ADDRESS,escrow,compile,encode}=require('../dist/transfers.cjs');
 const Duel=require('../dist/duel.js');
 const accounts=new Map(),vm=new LiteSVM(),records=new Map();
 function account(id){
  if(!accounts.has(id)){
    const pair=generateKeyPairSync('ed25519');
    const wallet=bs58.encode(pair.publicKey.export({type:'spki',format:'der'}).subarray(-32));
-   if(id!=='Vault')vm.airdrop(wallet,100_000_000_000n);
+   if(!['Referee','Program','Loader','Poor'].includes(id))vm.airdrop(wallet,100_000_000_000n);
    accounts.set(id,{key:pair.privateKey,wallet});
  }
  return accounts.get(id);
@@ -27,7 +27,27 @@ const store={
  async create(k,v){records.set(k,structuredClone(v))},
  async update(k,fn){const value=await fn(await this.read(k));await this.create(k,value);return value}
 };
+const program=account('Program').wallet,loader=account('Loader').wallet;
+const binary=require('node:fs').readFileSync(require('node:path').join(__dirname,'../escrow/target/sbpf-solana-solana/release/orbital_escrow.so'));
+vm.addProgram(program,binary);
+function syncClock(){
+ const clock=vm.getClock();clock.unixTimestamp=BigInt(Math.floor(now/1000));vm.setClock(clock);
+}
+const rawBalance=w=>Number(vm.getBalance(w)||0);
+let mutable=false;
 const rpc=async(method,params)=>{
+ if(method==='getAccountInfo'){
+   const isProgram=params[0]===program;
+   if(!isProgram&&params[0]!==loader){
+     const acc=vm.getAccount(params[0]);
+     return {value:acc?{owner:acc.programAddress,data:[Buffer.from(acc.data).toString('base64'),'base64']}:null};
+   }
+   const buf=isProgram?Buffer.concat([Buffer.from([2,0,0,0]),bs58.decode(loader)]):Buffer.concat([Buffer.alloc(45),binary]);
+   if(!isProgram){buf[0]=3;buf[12]=+mutable}
+   return {value:{owner:'BPFLoaderUpgradeab1e11111111111111111111111',executable:isProgram,data:[buf.toString('base64'),'base64']}};
+ }
+ if(method==='getSlot')return 123;
+ if(method==='getBlockTime')return Math.floor(now/1000);
  if(method==='getGenesisHash')return network;
  if(method==='getBlockHeight')return 21;
  if(method==='getMinimumBalanceForRentExemption')return 890880;
@@ -41,14 +61,16 @@ const rpc=async(method,params)=>{
    const [wire]=params;
    if(offline)throw Error('Simulated outage');
    const tx=getTransactionDecoder().decode(Buffer.from(wire,'base64'));
+   syncClock();
    const meta=vm.sendTransaction(tx);
+   if(meta instanceof FailedTransactionMetadata)console.error(String(meta.err()),meta.meta().logs());
    assert(!(meta instanceof FailedTransactionMetadata),String(meta.err?.())+' '+JSON.stringify(meta.meta?.().logs()));
    txCount++;return bs58.encode(Object.values(tx.signatures)[0]);
  }
  throw Error(method);
 };
-const vault=account('Vault').key.export({format:'der',type:'pkcs8'}).toString('base64');
-const game=handler(store,rpc,()=>now,vault);
+const referee=account('Referee').key.export({format:'der',type:'pkcs8'}).toString('base64');
+const game=handler(store,rpc,()=>now,referee,FEE_ADDRESS,program);
 const call=(id,action,data={})=>game({name:id,action,...data},id);
 const board=()=>call('Ace','lobby');
 const tick=()=>call('cron','tick');
@@ -65,13 +87,12 @@ function swings(round,n){
 function signEntry(view,id){
  const tx=getTransactionDecoder().decode(Buffer.from(view.entry,'base64'));
  const {wallet,key}=account(id),msg=getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
- assert.equal(msg.instructions.length,3);
- const dest=account('Vault').wallet;
- for(let i=0;i<2;i++){
-   const ix=msg.instructions[i];
-   assert.equal(Number(Buffer.from(ix.data).readBigUInt64LE(4)),ENTRY);
-   assert.equal(msg.staticAccounts[ix.accountIndices[1]],dest);
- }
+ assert.equal(msg.instructions.length,1);
+ const ix=msg.instructions[0];
+ assert.equal(msg.staticAccounts[ix.programAddressIndex],program);
+ assert.equal(msg.staticAccounts[ix.accountIndices[0]],view.escrow);
+ assert.equal(msg.staticAccounts[ix.accountIndices[4]],FEE_ADDRESS);
+ assert.equal(ix.data[0],0);
  const signed={...tx,signatures:{...tx.signatures,[wallet]:sign(null,tx.messageBytes,key)}};
  return {mode:'sol',room:view.id,blockhash:view.fundingId,signed:Buffer.from(getTransactionEncoder().encode(signed)).toString('base64')};
 }
@@ -84,14 +105,14 @@ async function fund(a,b,bid){
  const x=signEntry(host,a),y=signEntry(guest,b);
  await assert.rejects(call(a,'sign',y),/Wrong signer/);
  const wrong=Buffer.from(x.signed,'base64');wrong[wrong.length-1]^=1;
- await assert.rejects(call(a,'sign',{...x,signed:wrong.toString('base64')}),/Wrong entry/);
- const before=balance('Vault');
+ await assert.rejects(call(a,'sign',{...x,signed:wrong.toString('base64')}),/Wrong escrow/);
+ const before=balance(a);
  const half=await call(a,'sign',x);assert.equal(half.seed,undefined);
- assert.equal(balance('Vault'),before);
+ assert.equal(balance(a),before);assert.equal(rawBalance(host.escrow),0);
  assert.equal((await call(b,'sign',y)).phase,'confirm');
  const play=await call(a,'status',{room});
  assert.equal(play.phase,'play');
- assert.equal(balance('Vault'),before+ENTRY*2);
+ assert.equal(rawBalance(host.escrow),ENTRY*2);assert.equal(balance(a),before-ENTRY-10000);assert.equal(balance('Referee'),0);
  return play;
 }
 async function atBat(id,room,round,hits){
@@ -119,6 +140,16 @@ async function atBat(id,room,round,hits){
  }
  return view;
 }
+async function collect(id,arg){
+ const o=await call(id,'prepareClaim',arg);
+ const tx=getTransactionDecoder().decode(Buffer.from(o.claim,'base64'));
+ const {wallet,key}=account(id);
+ if(!o.canRefund)assert(tx.signatures[account('Referee').wallet]);
+ else assert.equal(Object.keys(tx.signatures).length,1);
+ const signed=encode({...tx,signatures:{...tx.signatures,[wallet]:sign(null,tx.messageBytes,key)}});
+ await call(id,'claim',{...arg,signed});
+ return call(id,'status',arg);
+}
 async function duel(a,b,winner,bid){
  const v=await fund(a,b,bid),arg={room:v.id,mode:'sol'};
  now+=41000;
@@ -128,8 +159,14 @@ async function duel(a,b,winner,bid){
  await atBat(b,v.id,0,Number(winner===b));
  const done=await call(a,'status',arg);
  assert.equal(done.winner,winner===a?0:1);
- assert(done.paid);
- assert.equal(balance(winner),prior+PRIZE);
+ assert(!done.paid);
+ await assert.rejects(call(winner===a?b:a,'prepareClaim',arg),/Only the winner/);
+ const cut=rawBalance(FEE_ADDRESS);
+ assert((await collect(winner,arg)).paid);
+ assert.equal(balance(winner),prior+PRIZE-10000);
+ assert.equal(rawBalance(FEE_ADDRESS),cut+HOUSE);
+ assert.equal(rawBalance(v.escrow),0);assert.equal(balance('Referee'),0);
+ await assert.rejects(call(winner,'prepareClaim',arg),/No open/);
  const count=txCount;await call(a,'status',arg);
  assert.equal(txCount,count);
  return v;
@@ -162,8 +199,7 @@ async function duel(a,b,winner,bid){
  const title=race.king.id;
  reconcile(race,10*86400000);
  assert.equal(race.king.id,title);assert.equal(race.streaks.Ace.streak,4);
- assert.equal(Object.keys(race.jobs).length,10);
- assert(Object.values(race.jobs).every(j=>j.kind==='duel'&&j.amount===PRIZE));
+ assert.equal(race.total,10);
  assert(!('ends' in race.king));assert(!('pot' in race));
  // High lifetime wins must never outrank a longer unbroken run.
  for(let t=1;t<=10;t++){
@@ -235,7 +271,7 @@ async function duel(a,b,winner,bid){
  now+=86400000*2;await tick();await tick();
  assert.equal(balance(host),prior);assert.equal(txCount,beforeClock);
  assert.equal(book().house,5*HOUSE);
- assert.equal(balance('Vault'),5*HOUSE-5*5000);
+ assert.equal(rawBalance(FEE_ADDRESS),5*HOUSE);
  assert.equal((await board()).king.id,h.king.id);
  console.log('PASS no bonus transfer or reset after two days and exact balance including fees');
  const overtime=await fund('Jade','Velvet');
@@ -249,8 +285,9 @@ async function duel(a,b,winner,bid){
  offline=true;
  await atBat('Velvet',overtime.id,1,1);
  assert.equal(balance('Velvet'),beforePayout);
+ await collect('Velvet',arg);
  offline=false;await tick();await tick();await tick();
- assert.equal(balance('Velvet'),beforePayout+PRIZE);
+ assert.equal(balance('Velvet'),beforePayout+PRIZE-10000);
  assert.equal((await board()).king.name,'ACE');assert.equal(book().total,6);
  assert.equal((await call('Velvet','status',arg)).winner,1);
  console.log('PASS funded sudden death, one buy-in and one payout');
@@ -263,17 +300,37 @@ async function duel(a,b,winner,bid){
  assert.equal((await call('Jack','swing',{...submission,round:1,index:0})).winner,1);
  assert.equal((await board()).total,7);
  console.log('PASS no early timeout, missing player forfeits and late replies cannot change winner');
- const feeWallet=account('House').wallet;
- const bank=treasury(rpc,vault,feeWallet);
- await assert.rejects(bank.withdrawal({kind:'crown',amount:PRIZE,to:feeWallet}),/Invalid settlement/);
- const due={...empty(),rooms:{pending:{phase:'play'}}};
- await assert.rejects(bank.ready(due),/reserve/);
- await bank.ready(empty());
- const priorFee=balance('House'),priorPrize=balance('Ace');
- vm.airdrop(bank.vault,2000000000n);
- const payment=await bank.withdrawal({to:account('Ace').wallet,amount:PRIZE,kind:'duel',id:'fee-test'});
- await bank.advance(payment);assert.equal(await bank.advance(payment),'paid');
- assert.equal(balance('House')-priorFee,HOUSE);assert.equal(balance('Ace')-priorPrize,PRIZE);
- assert.equal(await bank.advance({...payment,sig:bs58.encode(Buffer.alloc(64,7)),hash:{lastValidBlockHeight:0}}),'review');
- console.log('PASS separate 3% house payment, retained reserves and ambiguous payout protection');
+ const bank=escrow(rpc,referee,FEE_ADDRESS,program);
+ mutable=true;
+ await assert.rejects(bank.ready(),/upgradable/);assert.equal((await board()).enabled,false);
+ mutable=false;
+ const gameRoom=book().rooms[delayed.id];
+ async function send(r,op,payer,ids){
+   const tx=compile(r,op,account(payer).wallet,await bank.latest());
+   const signatures={...tx.signatures};
+   for(const id of ids)signatures[account(id).wallet]=sign(null,tx.messageBytes,account(id).key);
+   syncClock();
+   return vm.sendTransaction({...tx,signatures});
+ }
+ const before=rawBalance(gameRoom.escrow);
+ assert(await send(gameRoom,3,'Jack',['Jack']) instanceof FailedTransactionMetadata);
+ await assert.rejects(send(gameRoom,1,'Jack',['Jack']),/missing signatures/);
+ const hijack={...gameRoom,players:[account('Bad'),account('Rose')]};
+ assert(await send(hijack,1,'Bad',['Bad','Referee']) instanceof FailedTransactionMetadata);
+ assert.equal(rawBalance(gameRoom.escrow),before);
+ const poor={id:'d'.repeat(24),players:[account('Jack'),account('Poor')]};
+ await bank.prepare(poor,now);
+ const initial=balance('Jack');
+ assert(await send(poor,0,'Jack',['Jack','Poor']) instanceof FailedTransactionMetadata);
+ assert.equal(balance('Jack'),initial-10000);assert.equal(rawBalance(poor.escrow),0);
+ const fees=rawBalance(FEE_ADDRESS),jack=balance('Jack'),rose=balance('Rose');
+ now=gameRoom.refundAt+1000;vm.expireBlockhash();
+ const recovery=await require('../escrow/refund.cjs')(gameRoom.escrow,account('Jack').wallet,rpc);
+ assert.equal(recovery.unsignedTransactionBase64,encode(compile(gameRoom,3,account('Jack').wallet,await bank.latest())));
+ const refunded=await collect('Jack',{mode:'sol',room:gameRoom.id});
+ assert(refunded.refunded);assert.equal(balance('Jack'),jack+ENTRY-5000);
+ assert.equal(balance('Rose'),rose+ENTRY);assert.equal(rawBalance(FEE_ADDRESS),fees);
+ assert.equal(rawBalance(gameRoom.escrow),0);
+ assert(await send(gameRoom,2,'Rose',['Rose','Referee']) instanceof FailedTransactionMetadata);
+ console.log('PASS immutable build gate, no referee balance, atomic rollback, bad signer, substitution, refund without referee and no double spend');
 })().catch(e=>{console.error(e);process.exitCode=1});

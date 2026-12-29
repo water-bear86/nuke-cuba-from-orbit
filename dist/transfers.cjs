@@ -1,7 +1,7 @@
 'use strict';
-// Dedicated Mainnet vault. Only sign fixed entries and withdrawals created by the ledger.
-const {createPrivateKey,createPublicKey,sign,verify}=require('node:crypto');
-const {address}=require('@solana/addresses');
+// The referee co-signs results. Only the immutable match program owns the stakes.
+const {createHash,createPrivateKey,createPublicKey,sign,verify}=require('node:crypto');
+const {address,getProgramDerivedAddress}=require('@solana/addresses');
 const {AccountRole}=require('@solana/instructions');
 const {compileTransaction,getTransactionEncoder,getTransactionDecoder}=require('@solana/transactions');
 const {createTransactionMessage,setTransactionMessageFeePayer,setTransactionMessageLifetimeUsingBlockhash,appendTransactionMessageInstructions}=require('@solana/transaction-messages');
@@ -9,7 +9,7 @@ const bs58=require('bs58').default;
 
 const ENTRY=1_000_000_000,HOUSE=ENTRY*2*3/100,PRIZE=ENTRY*2-HOUSE;
 const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
-const SYSTEM='11111111111111111111111111111111',MEMO='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
+const SYSTEM='11111111111111111111111111111111';
 function check(ok,message,status=400){if(!ok)throw Object.assign(new Error(message),{status})}
 function walletKey(wallet){
   check(typeof wallet==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet),'Connect a Mainnet wallet.');
@@ -34,92 +34,119 @@ async function rpc(method,params){
   check(res.ok&&json.result!=null,'Mainnet unavailable. Try again shortly.',503);
   return json.result;
 }
-function compile(transfers,hash,label){
-  let msg=setTransactionMessageFeePayer(address(transfers[0].from),createTransactionMessage({version:'legacy'}));
-  msg=setTransactionMessageLifetimeUsingBlockhash(hash,msg);
-  const instructions=transfers.map(({from,to,amount})=>{
-    const data=Buffer.alloc(12);data.writeUInt32LE(2);data.writeBigUInt64LE(BigInt(amount),4);
-    return {programAddress:address(SYSTEM),accounts:[{address:address(from),role:AccountRole.WRITABLE_SIGNER},
-      {address:address(to),role:AccountRole.WRITABLE}],data};
-  });
-  instructions.push({programAddress:address(MEMO),data:Buffer.from('PvP / Mainnet / '+label)});
-  return compileTransaction(appendTransactionMessageInstructions(instructions,msg));
-}
+const FEE_ADDRESS='7kr6QQYM4aTQNindD5XwEGYpUS3cv5UyUx22ReYen9Q';
+const BINARY='1879173bffbf0fd6294ef33d03e262c20b29beb177fe117cd99bdc8c878763a0';
+const LOADER='BPFLoaderUpgradeab1e11111111111111111111111';
 const encode=tx=>Buffer.from(getTransactionEncoder().encode(tx)).toString('base64');
-function treasury(request=rpc,key,house){
-  if(!key)return null;
+async function verifyProgram(request,program){
+  check(await request('getGenesisHash',[])===GENESIS,'Mainnet identity check failed.',503);
+  const load=async (key,type)=>{
+    const {value}=await request('getAccountInfo',[key,{commitment:'finalized',encoding:'base64'}]);
+    const buf=Buffer.from(value?.data?.[0]||'','base64');
+    check(value?.owner===LOADER&&value.executable===(type===2)&&buf.length>=36&&buf.readUInt32LE()===type,
+      'Unknown escrow program.',503);
+    return buf;
+  };
+  const info=await load(program,2);
+  const data=await load(bs58.encode(info.subarray(4,36)),3);
+  // Loader v3 reserves the entire 45-byte metadata header even after finalization.
+  const end=45+12904;
+  check(data[12]===0&&data.length>=end&&!data.subarray(end).some(Boolean)&&
+    createHash('sha256').update(data.subarray(45,end)).digest('hex')===BINARY,
+    'Escrow is upgradable or does not match the reviewed build.',503);
+}
+function identity(room){
+  const id=Buffer.alloc(20);
+  check(/^[a-f0-9]{24}$/.test(room.id)&&Number.isSafeInteger(room.refundAt),'Invalid match.');
+  id.write(room.id,0,'hex');id.writeBigInt64LE(BigInt(Math.floor(room.refundAt/1000)),12);
+  return id;
+}
+async function derive(room){
+  const seeds=[Buffer.from('duel'),identity(room),...room.players.map(p=>bs58.decode(p.wallet)),bs58.decode(room.referee)];
+  const [key]=await getProgramDerivedAddress({programAddress:address(room.program),seeds});
+  return key;
+}
+function compile(room,op,payer,hash){
+  const role=AccountRole,settle=op===1||op===2;
+  const meta=(key,role)=>({address:address(key),role});
+  const accounts=[meta(room.escrow,role.WRITABLE),
+    ...room.players.map((p,i)=>meta(p.wallet,op===0||op===i+1?role.WRITABLE_SIGNER:role.WRITABLE)),
+    meta(room.referee,settle?role.READONLY_SIGNER:role.READONLY),
+    meta(FEE_ADDRESS,settle?role.WRITABLE:role.READONLY),meta(SYSTEM,role.READONLY)];
+  let msg=setTransactionMessageFeePayer(address(payer),createTransactionMessage({version:'legacy'}));
+  msg=setTransactionMessageLifetimeUsingBlockhash(hash,msg);
+  const data=Buffer.concat([Buffer.from([op]),identity(room)]);
+  return compileTransaction(appendTransactionMessageInstructions([{programAddress:address(room.program),accounts,data}],msg));
+}
+function signature(expected,wire,who){
+  check(typeof wire==='string'&&wire.length<1400,'Invalid transaction.');
+  let tx;
+  try{tx=getTransactionDecoder().decode(Buffer.from(wire,'base64'))}catch{check(false,'Malformed transaction.')}
+  check(Buffer.from(tx.messageBytes).equals(Buffer.from(expected.messageBytes)),'Wrong escrow transaction.',403);
+  const sig=tx.signatures[who];
+  check(sig&&verify(null,expected.messageBytes,walletKey(who),sig),'Wrong signer.',403);
+  return sig;
+}
+function escrow(request=rpc,key,house,program){
+  if(!key||!program||house!==FEE_ADDRESS)return null;
   const secret=createPrivateKey({key:Buffer.from(key,'base64'),type:'pkcs8',format:'der'});
-  const vault=bs58.encode(createPublicKey(secret).export({type:'spki',format:'der'}).subarray(-32));
-  check(secret.asymmetricKeyType==='ed25519','Vault must be Ed25519.',503);
-  if(house)walletKey(house);
-  check(!house||![SYSTEM,MEMO].includes(house),'Invalid house address.',503);
-  async function network(){
-    check(await request('getGenesisHash',[])===GENESIS,'Mainnet identity check failed.',503);
-  }
-  // A separate fee recipient leaves no balance to cover outgoing fees.
-  // Preserve all outstanding match liabilities when admitting a match.
-  async function ready(book){
-    await network();
-    if(!house||house===vault)return;
-    const [balance,rent]=await Promise.all([
-      request('getBalance',[vault,{commitment:'finalized'}]),
-      request('getMinimumBalanceForRentExemption',[0,{commitment:'finalized'}])
-    ]);
-    const games=Object.values(book.rooms).filter(r=>r.phase==='play').length;
-    const jobs=Object.values(book.jobs).filter(j=>!j.paid);
-    const due=jobs.reduce((v,j)=>v+j.amount+HOUSE,games*ENTRY*2);
-    const reserve=rent+100000*(games+jobs.length+2);
-    check(Number.isSafeInteger(due+reserve)&&balance.value>=due+reserve,'Vault fee reserve unavailable.',503);
-  }
+  const referee=bs58.encode(createPublicKey(secret).export({type:'spki',format:'der'}).subarray(-32));
+  check(secret.asymmetricKeyType==='ed25519'&&new Set([SYSTEM,house,referee,address(program)]).size===4,'Invalid referee or program.',503);
+  const ready=()=>verifyProgram(request,program);
   async function latest(){
-    await network();
+    await ready();
     return (await request('getLatestBlockhash',[{commitment:'finalized'}])).value;
   }
   const height=()=>request('getBlockHeight',[{commitment:'finalized'}]);
-  function deposit(room){
-    return compile(room.players.map(p=>({from:p.wallet,to:vault,amount:ENTRY})),room.funding.hash,'entries '+room.id);
+  async function prepare(r,now){
+    r.program=program;r.referee=referee;r.refundAt=Math.floor(now/1000)*1000+86400000;
+    r.escrow=await derive(r);
   }
-  function authorize(room,seat,wire){
-    check(typeof wire==='string'&&wire.length<1400,'Invalid transaction.');
-    const expected=deposit(room),who=room.players[seat].wallet;
-    let tx;
-    try{tx=getTransactionDecoder().decode(Buffer.from(wire,'base64'))}catch{check(false,'Malformed transaction.')}
-    check(Buffer.from(tx.messageBytes).equals(Buffer.from(expected.messageBytes)),'Wrong entry transaction.',403);
-    const sig=tx.signatures[who];
-    check(sig&&verify(null,expected.messageBytes,walletKey(who),sig),'Wrong signer.',403);
-    const f=room.funding;
-    f.sigs[seat]=bs58.encode(sig);
-    if(f.sigs[0]&&f.sigs[1]){
-      const signatures=Object.fromEntries(room.players.map((p,i)=>[p.wallet,bs58.decode(f.sigs[i])]));
-      f.wire=encode({...expected,signatures});
-      f.sig=f.sigs[0];
+  const deposit=r=>compile(r,0,r.players[0].wallet,r.funding.hash);
+  function authorize(r,i,wire){
+    const tx=deposit(r),f=r.funding;
+    f.sigs[i]=bs58.encode(signature(tx,wire,r.players[i].wallet));
+    if(f.sigs.every(Boolean)){
+      const signatures=Object.fromEntries(r.players.map((p,j)=>[p.wallet,bs58.decode(f.sigs[j])]));
+      f.wire=encode({...tx,signatures});f.sig=f.sigs[0];
     }
   }
-  async function withdrawal(job){
-    check(job.kind==='duel'&&job.amount===PRIZE,'Invalid settlement.',409);
-    const hash=await latest();
-    const payouts=[{from:vault,to:job.to,amount:job.amount}];
-    // Send the optional house cut alongside the prize.
-    if(house&&house!==vault)payouts.push({from:vault,to:house,amount:HOUSE});
-    const tx=compile(payouts,hash,job.kind+' '+job.id);
-    const sig=sign(null,tx.messageBytes,secret);
-    return {hash,withdrawal:true,sig:bs58.encode(sig),wire:encode({...tx,signatures:{[vault]:sig}})};
+  function result(r,i,now){
+    check(r.deposit&&!r.paid&&!r.refunded&&!r.payout,'No open settlement.',409);
+    if(now>=r.refundAt)return 3;
+    check(r.phase==='final'&&r.winner===i,'Only the winner can claim.',403);
+    return i+1;
   }
-  // Always persist the signed bytes before sending. A retry submits exactly
-  // those bytes until finalized expiry and a fresh history check rule them out.
+  async function offer(r,i,now){
+    const op=result(r,i,now),hash=await latest();
+    const tx=compile(r,op,r.players[i].wallet,hash);
+    const signatures={...tx.signatures};
+    if(op!==3)signatures[referee]=sign(null,tx.messageBytes,secret);
+    return {op,hash,wire:encode({...tx,signatures})};
+  }
+  function claim(r,i,now,wire){
+    const op=result(r,i,now),offer=r.offers?.[i];
+    check(offer&&op===offer.op,'Refresh the settlement.',409);
+    const who=r.players[i].wallet;
+    const tx=compile(r,op,who,offer.hash);
+    const sig=signature(tx,wire,who);
+    const signatures={[who]:sig};
+    if(op!==3)signatures[referee]=sign(null,tx.messageBytes,secret);
+    r.payout={op,hash:offer.hash,sig:bs58.encode(sig),wire:encode({...tx,signatures})};
+    delete r.offers;
+  }
   async function advance(tx){
-    await network();
+    check(await request('getGenesisHash',[])===GENESIS,'Mainnet identity check failed.',503);
     const status=async()=>(await request('getSignatureStatuses',[[tx.sig],{searchTransactionHistory:true}])).value[0];
     const state=await status();
     if(state)return state.confirmationStatus==='finalized'?(state.err?'failed':'paid'):'pending';
     if(await height()>tx.hash.lastValidBlockHeight){
       if(await status())return 'pending';
-      // Never automatically re-sign an ambiguous Mainnet withdrawal.
-      return tx.withdrawal?'review':'failed';
+      return 'failed';
     }
     await request('sendTransaction',[tx.wire,{encoding:'base64',preflightCommitment:'confirmed',maxRetries:3}]);
     return 'pending';
   }
-  return {vault,house:house||vault,ready,latest,height,authorize,advance,withdrawal,entry:room=>encode(deposit(room))};
+  return {referee,program,house,ready,latest,height,prepare,authorize,advance,offer,claim,entry:r=>encode(deposit(r))};
 }
-module.exports={ENTRY,PRIZE,HOUSE,GENESIS,check,prove,treasury,rpc};
+module.exports={ENTRY,PRIZE,HOUSE,GENESIS,FEE_ADDRESS,check,prove,escrow,rpc,verifyProgram,derive,encode,compile};

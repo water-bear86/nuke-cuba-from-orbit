@@ -133,7 +133,7 @@ class ChallengeLobby {
     this.show('THE RULES',`<div class="lineup">
       <p>Same bat, same six pitches. Uncaught hits count in feet. Equal score? One pitch each until someone wins.</p>
       <p>After the first player posts a score, the other has five minutes to reply or forfeits.</p>
-      <p><strong>Ranked · Mainnet only</strong><br>Both players sign for 1 SOL. The host also pays the network fee. The server times each swing as it arrives. Lag can affect hits. The winner gets 1.94 SOL. The house keeps 0.06 SOL (3%).</p>
+      <p><strong>Ranked · Mainnet only</strong><br>Both players sign for 1 SOL. Both entries lock in one match escrow. The host pays the entry network fee. The server times each swing as it arrives. Lag can affect hits. The server calls the winner, who signs to collect 1.94 SOL and pays the claim network fee. The house gets 0.06 SOL (3%). After 24 hours, unclaimed stakes can only be refunded to both players.</p>
       <p>The longest active winning streak holds the crown. A loss or forfeit resets your streak. Equal streaks go to whoever got there first.</p>
       <p class="note">Challenge the king to end their streak. The king can pass. The longest surviving streak always leads, even if it belongs to someone else. Sitting out and free games leave your streak intact.</p>
     </div>`,[['Back to hill',()=>this.open()]]);
@@ -156,7 +156,7 @@ class ChallengeLobby {
     const rules=sol?`<p><strong>1 SOL EACH · MAINNET ONLY</strong></p>
       <p>1.94 SOL to the winner · 0.06 SOL to the house (3%)</p>
       ${bid?'<p>Beat the king to break their streak. The longest active streak gets the crown.</p>':''}
-      <p class="note">Real SOL. The game holds funds and pays out automatically. Sign in first, then both players approve entry. Unanswered offers expire free after five minutes.</p>
+      <p class="note">Both players sign one escrow deposit. The server calls the winner. Claim within 24 hours of matchup or both stakes become refundable. Host pays the entry network fee. Winner pays the claim network fee.</p>
       ${list.length?'<select aria-label="Solana wallet"></select>':'<p>Open in a Solana wallet browser with Mainnet enabled.</p>'}`:
       '<p class="note">Free duel · No wallet · No ranked wins</p>';
     this.show(heading,`<div class="lineup">${room?'Challenged by <b>'+room.players[0].name+'</b>':bid?'Offer the king a battle.':sol?'Post an open game or share your link.':'Play first. Send the link to a friend.'}
@@ -216,7 +216,7 @@ class ChallengeLobby {
     await this.request('cancel',{room:room.id,mode:'sol'});
     if(rev===this.version)this.open();
   }
-  async sign(room,rev){
+  async sign(room,rev,claim=false){
     const wallet=room.players[room.seat].wallet;
     const wallets=this.wallets();
     const w=wallets.find(x=>x.accounts.some(a=>a.address===wallet))||wallets[0];
@@ -224,11 +224,14 @@ class ChallengeLobby {
     const account=w.accounts.find(x=>x.address===wallet)||await this.connect(w);
     if(account.address!==wallet)throw Error('Use the same wallet that entered this match.');
     if(this.version!==rev)return;
-    const transaction=Uint8Array.from(atob(room.entry),c=>c.charCodeAt(0));
+    const offer=claim?await this.request('prepareClaim',{room:room.id,mode:'sol'}):room;
+    if(this.version!==rev)return;
+    if(claim&&offer.canRefund!==room.canRefund){this.room(offer);return}
+    const transaction=Uint8Array.from(atob(claim?offer.claim:room.entry),c=>c.charCodeAt(0));
     const [{signedTransaction}]=await w.features['solana:signTransaction'].signTransaction({account,transaction,chain:'solana:mainnet'});
     if(this.version!==rev)return;
     const signed=btoa(String.fromCharCode(...signedTransaction));
-    const data=await this.request('sign',{room:room.id,mode:'sol',blockhash:room.fundingId,signed});
+    const data=await this.request(claim?'claim':'sign',{room:room.id,mode:'sol',blockhash:room.fundingId,signed});
     if(rev===this.version)this.room(data);
   }
   finish(round,inputs){
@@ -246,7 +249,7 @@ class ChallengeLobby {
     send();
   }
   async next(data){
-    if(data.round>0&&(data.seed!=null||data.turn)&&!document.hidden){
+    if(data.phase!=='expired'&&data.round>0&&(data.seed!=null||data.turn)&&!document.hidden){
       await this.rankedPlay({...data,target:undefined});
     }else this.room(data);
   }
@@ -260,24 +263,41 @@ class ChallengeLobby {
   room(data){
     const {players,seat,winner,id,mode,phase,round,deadline}=data;
     const final=winner!==undefined,sol=mode==='sol';
-    const title=final?(winner===seat?'YOU WIN':seat<0?'FINAL SCORE':'YOU LOSE'):
+    const title=data.refunded?'REFUNDED':data.canRefund?'REFUND READY':final?(winner===seat?'YOU WIN':seat<0?'FINAL SCORE':'YOU LOSE'):
       phase==='closed'?'CLOSED':round?'SUDDEN DEATH':data.bid?'SEAT BATTLE':'CHALLENGE';
     const buttons=[];
     let detail='',poll=false,end=null;
-    if(final){
+    if(data.refunded||data.canRefund){
+      if(final)detail+='<p>'+players[winner].name+' won. The claim window has closed.</p>';
+      detail+='<p>Both players get their 1 SOL back. No house fee.</p>';
+      if(data.refunded)detail+=this.receipt(data.refunded);
+      else{
+        poll=true;
+        if(data.claimPending)detail+='<p>Confirming refund…</p>';
+        else if(seat>=0){
+          detail+='<p class="note">You pay the network fee for both refunds.</p>';
+          buttons.push(['Refund both',rev=>this.sign(data,rev,true),'play']);
+        }
+      }
+    }else if(final){
       if(data.forfeit)detail+='<p>'+players[1-winner].name+' ran out of time.</p>';
       if(sol){
         detail+='<p><strong>'+players[winner].name+' wins 1.94 SOL</strong><br>House fee · 0.06 SOL (3%)</p>';
         detail+='<p>'+data.streak+' in a row for '+players[winner].name+'.</p>';
         if(data.crowned)detail+='<p>'+data.crowned+' takes the crown!</p>';
-        detail+=data.paid?this.receipt(data.paid):'<p class="note">Payout pending…</p>';
+        if(data.paid)detail+=this.receipt(data.paid);
+        else if(data.claimPending)detail+='<p>Confirming on Mainnet…</p>';
+        else if(winner===seat){
+          detail+='<p class="note">Sign to collect. You pay the network fee.</p>';
+          buttons.push(['Claim 1.94 SOL',rev=>this.sign(data,rev,true),'play']);
+        }else detail+='<p>Waiting for the winner to claim.</p>';
         poll=!data.paid;
       }
       buttons.push(['New duel',()=>this.configure(null,mode),'small alt']);
     }else if(phase==='closed'){
       detail='<p>Entry closed. No duel funded.</p>';
     }else if(phase==='sign'&&seat>=0){
-      detail='<p>Each player deposits 1 real SOL into the game vault. The host pays the entry network fee.</p><p>1.94 SOL winner · 0.06 SOL house (3%)</p>';
+      detail='<p>One escrow locks both 1 SOL entries. The host pays the entry network fee. The server calls the winner, who signs and pays the claim fee.</p><p>1.94 SOL winner · 0.06 SOL house (3%)</p>';
       if(data.signed)detail+='<p>Signed. Waiting for the other player…</p>';
       else buttons.push(['Approve 1 SOL',rev=>this.sign(data,rev),'play']);
       end=data.expires;poll=true;
@@ -298,6 +318,11 @@ class ChallengeLobby {
     }else{
       detail='<p>Waiting for the other player…</p>';poll=true;end=deadline;
     }
+    if(sol&&seat>=0&&data.escrow&&phase!=='closed'&&!data.paid&&!data.refunded){
+      detail+='<p class="note"><a target="_blank" rel="noopener" href="https://explorer.solana.com/address/'+data.escrow+'">Match escrow ↗</a>';
+      if(!data.canRefund)detail+='<br>Claim by '+new Date(data.refundAt).toLocaleString()+'. After that, both entries are refundable.';
+      detail+='</p>';
+    }
     if(end)detail+='<p class="note">'+(deadline?'Reply within ':'Offer expires in ')+'<time>'+this.remaining(end)+'</time></p>';
     if(seat>=0&&(phase==='sign'||phase==='open'))buttons.push(['Cancel entry',rev=>this.cancel(data,rev)]);
     buttons.push(['Refresh',()=>this.open(id)],['Hill',()=>this.open()],['Title screen',this.home]);
@@ -311,7 +336,7 @@ class ChallengeLobby {
     if(poll&&(seat>=0||mode==='free'&&players.length===1))this.follow(end,async rev=>{
       const fresh=await this.request('status',{room:id,mode});
       if(this.version!==rev||this.busy===rev)return;
-      const fingerprint=({phase,round,winner,paid,players,signed,fundingId})=>JSON.stringify([phase,round,winner,paid,players,signed,fundingId]);
+      const fingerprint=({phase,round,winner,paid,players,signed,fundingId,canRefund,refunded,claimPending})=>JSON.stringify([phase,round,winner,paid,players,signed,fundingId,canRefund,refunded,claimPending]);
       if(fingerprint(fresh)!==fingerprint(data)){
         if(seat<0&&fresh.mode==='free'&&!fresh.busy&&fresh.players[0].ready)this.configure(fresh);
         else await this.next(fresh);
