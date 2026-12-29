@@ -29,7 +29,8 @@ for(const [width,height,reduced=false] of [[1280,720],[390,844],[844,390],[360,7
  const element=d.createElement.bind(d);
  d.createElement=(tag,...args)=>tag==='canvas'?cv.createCanvas(1,1):element(tag,...args);
  win.innerHeight=height;win.innerWidth=width;win.matchMedia=q=>({matches:reduced&&q.includes('reduced-motion')});
- win.requestAnimationFrame=()=>1;win.cancelAnimationFrame=()=>{};
+ let nextFrame;
+ win.requestAnimationFrame=fn=>{nextFrame=fn;return 1};win.cancelAnimationFrame=()=>{nextFrame=null};
  $('hud').getBoundingClientRect=()=>({bottom:width===390?67:76});
  win.Ballgame=G;
  win.eval(code('rack.js')+'\nwindow.BatRack=BatRack;');
@@ -52,6 +53,23 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  assert.equal(win.getSelection().toString(),ca);assert.equal(q.state,'home');
  const frame=(sec=0,name)=>{for(let i=0;i<Math.round(sec*200);i++)q.advance(.005);q.draw();if(screenshots&&name)fs.writeFileSync(__dirname+'/screenshots/test-'+width+name+'.jpg',canvas.toBuffer('image/jpeg',90))};
  const key=code=>d.dispatchEvent(new win.KeyboardEvent("keydown",{code,key:code,bubbles:true,cancelable:true}));
+ const verifyReplay=titles=>{
+  const from=q.state;
+  const snapshot=()=>JSON.stringify([q.match,q.phase,q.elapsed,q.flight,q.pitch,win.localStorage.getItem('fudel.career')]);
+  const before=snapshot();
+  $(from==='play'?'review':'watch').click();
+  assert.equal(q.state,'replay');assert.equal($('broadcast').hidden,false);
+  key('Space');assert.equal(q.state,from);assert.equal(snapshot(),before);
+  key('KeyR');assert.equal(q.state,'replay');
+  const seen=new Set();
+  for(let i=1,now=win.performance.now();q.state==='replay'&&i<240;i++){
+    nextFrame(now+i*80);
+    if(q.state==='replay')seen.add($('ruling').textContent);
+  }
+  assert.equal(q.state,from);assert.equal(snapshot(),before);assert($('broadcast').hidden);
+  for(const title of titles)assert(seen.has(title),title+' missing from '+[...seen]);
+ };
+ assert.equal(d.title,'Toly Presents: Nuke Cuba From Orbit');assert.equal($('logo').getAttribute('aria-label'),d.title);
  const toPitch=()=>{for(let i=0;q.phase!=='pitch'&&i<1400;i++)q.advance(.005);assert.equal(q.phase,'pitch')};
  const confirmBat=async (i=0)=>{
   assert.equal(q.state,'locker');$('rack').children[i].click();$('equip').click();await new Promise(r=>setImmediate(r));
@@ -62,8 +80,12 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  key('ArrowRight');assert.equal($('rack').children[0].getAttribute('aria-pressed'),'true');
  key('Escape');assert.equal(q.state,'home');$('play').click();await confirmBat();
  assert.equal(q.state,"play");frame(3.57,'ready');assert(q.wait);
+ key('KeyR');assert.equal(q.state,'play');assert($('review').hidden);
  key("KeyP");assert.equal(q.state,'pause');$('action').click();assert.equal(q.state,'play');
  key("Space");assert.equal(q.phase,"contact");frame(.07,'hit');frame(.88,'diamond');frame(1.02,'result');assert.equal(q.match.runs,1);
+ verifyReplay(['HOME RUN!','CALL STANDS!']);
+ toPitch();frame(.3);const frozen=q.elapsed;key('KeyR');$('skip').click();
+ assert.equal(q.state,'pause');assert.equal(q.elapsed,frozen);verifyReplay(['HOME RUN!']);$('action').click();
  toPitch();q.forceBall();frame(q.pitch.duration+.29);assert.equal(q.match.balls,1);
  toPitch();q.forceStrike();frame(q.pitch.duration*.54,'pitch');key('Space');frame(q.pitch.duration*.55+.34);assert.equal(q.match.strikes,1);
  for(let i=0;i<3;i++){toPitch();q.forceStrike();frame(q.pitch.duration);key('Space');frame(2)}
@@ -91,11 +113,13 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
    if(out<3){assert.equal(q.phase,'ready');assert.equal(q.damage,0)}
  }
  assert.equal(q.state,'end');assert.ok(!q.match.won);
+ verifyReplay(['STRIKE 1!','STRIKE 2!','STRIKE 3!','CALL STANDS!','OUT TO SEA!']);
  $('play').click();await confirmBat();toPitch();frame(2);key("Space");frame(2);
  toPitch();q.forceBall();key('Space');frame(q.pitch.duration+q.pitch.window+.22);
  assert.equal(q.phase,'strike');assert.equal(q.damage,1);
  for(let i=0;i<4;i++){toPitch();q.forceBall();frame(q.pitch.duration+q.pitch.window+.1)}
  assert.equal(q.match.strikes,0);assert.equal(q.match.bases,1);assert.equal(q.phase,'verdict');
+ verifyReplay(['WALK!']);
  console.log('PASS successive hits, wide pitches, walk reset, dive, splash and third out');
  for(const [early,name,targets,bases] of [[.66,'single',2,1],[.31,'double',1,2],[.92,'caught',0,0],[0,'homer',0,4]]){
   $('play').click();await confirmBat();
@@ -108,6 +132,7 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
   assert.equal($('callout').classList.contains('low'),!!targets);
   win.sootCount=0;frame(.18,name+'Pop');assert.equal(win.sootCount,targets);
   frame(.29,name+'Fade');key('KeyP');assert.equal(q.state,'pause');$('action').click();
+  if(name==='caught')verifyReplay(['CAUGHT!','CALL STANDS!']);
   win.sootCount=0;frame(.5,name+'End');assert.equal(win.sootCount,targets);
   win.sootCount=0;frame(.63);assert.equal(q.phase,'ready');assert.equal(win.sootCount,0);
  }
@@ -142,6 +167,8 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  for(let j=0;j<3;j++){toPitch();q.forceStrike();frame(q.pitch.duration);key('Space');frame(2)}
  frame(1.5,'orbit');assert.equal(q.phase,'orbit');frame(1,'orbitHit');assert(q.flight.returned);
  frame(1.8);assert.equal(q.state,'end');assert.equal(win.localStorage.getItem('fudel.bat'),'5');
+ verifyReplay(['HOME RUN!','RETURN TO SENDER']);
+ console.log('PASS Toly Cam, skip, pauses, full strikeout and unchanged game and career');
  console.log('PASS rack, career, secret moves, key release, satellite');
  win.close();
  console.log('PASS '+width+' : miss radius (2, 1), catch and homer (0), pause, reset'+(reduced?' with reduced motion':''));

@@ -1,6 +1,6 @@
-[![Nuke Cuba From Orbit. Fudel at bat, Tremp in the field.](dist/duel.jpg)](https://www.nukecubafromorbit.com/)
+[![Toly Presents: Nuke Cuba From Orbit. Fudel at bat, Tremp in the field.](dist/duel.jpg)](https://www.nukecubafromorbit.com/)
 
-# Nuke Cuba From Orbit
+# Toly Presents: Nuke Cuba From Orbit
 
 Bottom of the ninth. Fudel trails Tremp 3–0. America is pitching nukes from orbit and Toly is behind the plate.
 
@@ -8,9 +8,13 @@ Bottom of the ninth. Fudel trails Tremp 3–0. America is pitching nukes from or
 
 > Satire. Dont nuke anyone, we wouldnt endorse that behaviour.
 
+An unofficial, fan-made parody.
+
 ## How to play
 
 Pick a bat. The first pitch waits for you. Tap, click or press **Space** when the ring turns green. Let wide pitches go.
+
+Tap **Replay** or press **R** to watch the last call on Toly Cam. A strikeout brings back all three strikes and the dive. Instant replay is also available from the pause and final score screens. Press **Escape** or tap **Skip** to leave the replay.
 
 Score four runs before Tremp gets three outs. A tie sends you to extra innings with a runner on second. If a Tremp drops one, watch his hat.
 

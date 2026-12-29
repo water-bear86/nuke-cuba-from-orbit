@@ -53,6 +53,7 @@ let w,h,u,ground,zx,zy,bx,ux,sy,px,view;
 let sparks=[],shudder=0,bannerEnd=0;
 let strikeLevel=0;
 const impactAt=.15,runAt=.82,jumpAt=.84,splashAt=1.70;
+let lastPlay=[],strikeReel=[],review=null;
 
 const $label=$('callout').firstElementChild, $sub=$('callout').lastElementChild;
 const main=$('game');
@@ -82,6 +83,7 @@ function clearMoves(){held.clear();finger=null}
 function stance(){
   if(phase==='contact')return fly.move;
   if(missed||!(phase==='pitch'||phase==='ready'))return '';
+  if(review)return review.clip.move;
   return finger?.move||moves[Array.from(held).at(-1)]||'';
 }
 function chalk(){
@@ -156,7 +158,7 @@ function swing(){
   if(pitch.warm&&delta<-pitch.window){return}
   arm();swung=clock;noise(.16,.22,2800);
   if(pitch.wide||Math.abs(delta)>pitch.window){
-    missed=true; tone(290,80,.13,.075,'triangle');
+    missed=true;pitch.missAt=elapsed; tone(290,80,.13,.075,'triangle');
     $('prompt').textContent=pitch.wide?'Chased it!':'Too early!';return;
   }
   const move=stance();
@@ -174,7 +176,8 @@ function callAtPlate(){
   const isBall=!missed&&pitch.wide;
   // take() clears the count on a strikeout. Keep the outgoing batter's pose for the gag.
   strikeLevel=isBall?0:game.strikes+1;
-  const call=game.take(isBall);
+  const prior=game.strikes,call=game.take(isBall);
+  remember(call,prior,null);
   bank();
   pose=call.pose;hud();$('prompt').textContent='';
   if(isBall){
@@ -194,7 +197,8 @@ function strikeImpact(){
   tone(210,46,.32,.23,'triangle');
 }
 function land(){
-  const call=game.land(fly);
+  const prior=game.strikes,call=game.land(fly);
+  remember(call,prior,fly);
   bank();
   fly.blast=!fly.caught&&!fly.home;
   $('callout').classList.toggle('low',fly.blast&&!fly.bunt);
@@ -337,7 +341,7 @@ function smolder(x,y,size,level){
 function batter(){
   const t=clock-swung,move=stance(),bunt=move==='bunt';
   const hit=phase==='strike'?age-impactAt:-1;
-  const damage=phase==='strike'?strikeLevel-(hit<0?1:0):game.strikes;
+  const damage=phase==='strike'?strikeLevel-(hit<0?1:0):(review?.clip.prior??game.strikes);
   const jolt=reduce||hit<0?0:Math.sin(Math.PI*clamp(hit/.37,0,1));
   const f=bunt||t<.12?2:t<.41?3:t<.485?1:phase==='pitch'&&!missed&&elapsed>=pitch.duration*.49?1:0;
   const height=u*.362;
@@ -432,7 +436,7 @@ function plate(){
   homePlate();
   if(phase==='pitch'||phase==='ready')target();
   batter();
-  if(phase==='pitch'||phase==='ready')plateMarks();
+  if(!review&&(phase==='pitch'||phase==='ready'))plateMarks();
   if(phase==='strike'){
     const hit=age-impactAt,tx=bx-u*.036;
     if(hit<0){
@@ -785,13 +789,138 @@ function frame(now){
   const dt=clamp((now-stamp)*.001,0,.082);stamp=now;
   advance(dt);draw();if(state==='play')raf=requestAnimationFrame(frame);
 }
+
+// Record the resolved play, never a screen recording. Replay only renders
+// these inputs, so it cannot reroll a catch, advance the count or award points.
+function remember(call,prior,flight){
+  const strike=!flight&&strikeLevel>0;
+  const clip={pitch:{...pitch},duration:elapsed,move:flight?.move||'',prior,
+    fly:flight?{...flight,blast:!flight.caught&&!flight.home}:null,
+    orbital:!!(game.won&&selected===5&&flight?.home),
+    pose:call.pose,title:call.title,strike:strike?strikeLevel:0};
+  if(strike)strikeReel.push(clip);
+  lastPlay=clip.strike===3?strikeReel:[clip];
+  if(!game.strikes)strikeReel=[];
+  $('review').hidden=false;
+}
+function replayScenes(){
+  const scenes=[];
+  for(const clip of lastPlay){
+    const add=(phase,seconds,speed=1)=>scenes.push({phase,clip,seconds:seconds/speed,speed});
+    add('pitch',clip.duration,1.32);
+    if(clip.fly){
+      add('contact',.255,.55);
+      add('fly',clip.fly.hang,.78);
+      add('result',1.15);
+      if(clip.orbital)add('orbit',2.8);
+      else add('ump',1.24);
+    }else if(clip.strike){
+      add('strike',.82,.8);
+      if(clip.strike===3){add('ump',1.4);add('escape',splashAt+1.1)}
+    }else add('verdict',1.1);
+  }
+  return scenes;
+}
+function reviewSound(phase,from,to){
+  const crosses=t=>from<t&&to>=t;
+  if(crosses(0)){
+    if(phase==='pitch')tone(660,130,.27,.047,'sawtooth');
+    if(phase==='contact'){noise(.11,.55,7600);tone(190,54,.22,.26,'triangle')}
+    if(phase==='escape')tone(580,110,.21,.06,'triangle');
+    if(phase==='verdict'||phase==='result')tone(390,640,.25,.07,'triangle');
+  }
+  if(phase==='strike'&&crosses(impactAt)||phase==='result'&&review.clip.fly.blast&&crosses(0)||phase==='orbit'&&crosses(1.15)){
+    noise(.55,.61,1100);noise(.14,.4,5000);tone(205,40,.37,.25,'triangle');
+  }
+  if(phase==='ump'&&crosses(.46))tone(320,78,.21,.18,'triangle');
+  if(phase==='escape'){
+    if(crosses(jumpAt))tone(250,1050,.31,.065,'sine');
+    if(crosses(jumpAt+.43))tone(1020,135,.43,.06,'sine');
+    if(crosses(splashAt)){noise(.64,.54,4700);tone(340,61,.23,.18,'sine')}
+  }
+}
+function drawReview(scene,t){
+  // Lend the existing camera functions a frame, leaving the live play frozen.
+  const live={phase,clock,age,pitch,fly,elapsed,pose,swung,missed,strikeLevel};
+  const c=scene.clip;
+  g.save();
+  try{
+    phase=scene.phase;pitch=c.pitch;fly=c.fly;age=t;clock=review.time;
+    elapsed=phase==='pitch'?t:c.duration;
+    missed=elapsed>=pitch.missAt;strikeLevel=c.strike;
+    pose=phase==='pitch'||phase==='contact'?0:c.pose;
+    swung=phase==='contact'?clock-t:missed&&phase==='pitch'?clock-elapsed+pitch.missAt:-8;
+    let label='';
+    if(phase==='ump'){
+      const width=Math.max(w,h*1.06);
+      imageAt(art.park,(w-width)/2,0,width,h);
+      umpire(w*.5,h*.974,u*(.59+(reduce?0:.045*ease(t/1.4))),pose);
+      label=t<.46?'AFTER REVIEW…':'CALL STANDS!';
+    }else if(phase==='escape'){
+      escapeToBay();if(t>=splashAt)label='OUT TO SEA!';
+    }else if(phase==='orbit'){
+      orbit();if(t>=1.15)label='RETURN TO SENDER';
+    }else if(phase==='fly'||phase==='result'){
+      outfield();if(phase==='result')label=c.title;
+    }else{
+      const impact=phase==='strike'&&t>=impactAt;
+      if(!reduce&&(impact||phase==='contact')){
+        const zoom=Math.min(1.61,w/(u*.64));
+        g.translate(w*.5,h-u*.4);g.scale(zoom,zoom);g.translate(-(bx+ux)*.5,-ground+u*.22);
+      }
+      plate();
+      if(impact)label='STRIKE '+c.strike+'!';
+      if(phase==='verdict')label=c.title;
+    }
+    if($('ruling').textContent!==label)$('ruling').textContent=label;
+  }finally{
+    g.restore();({phase,clock,age,pitch,fly,elapsed,pose,swung,missed,strikeLevel}=live);
+  }
+}
+function reviewFrame(now){
+  if(!review)return;
+  const dt=clamp((now-stamp)*.001,0,.082);stamp=now;
+  review.time+=dt;review.age+=dt;
+  let scene=review.scenes[0];
+  if(review.age>=scene.seconds){
+    review.age-=scene.seconds;review.scenes.shift();scene=review.scenes[0];
+    if(!scene){leaveReview();return}
+    review.previous=-1;
+  }
+  review.clip=scene.clip;
+  const t=review.age*scene.speed;
+  reviewSound(scene.phase,review.previous,t);review.previous=t;
+  drawReview(scene,t);
+  $('progress').style.transform='scaleX('+review.time/review.duration+')';
+  raf=requestAnimationFrame(reviewFrame);
+}
+function instantReplay(){
+  if(!lastPlay.length||!['play','pause','end'].includes(state))return;
+  const scenes=replayScenes();
+  review={scenes,age:0,time:0,previous:-1,from:state,duration:scenes.reduce((n,s)=>n+s.seconds,0)};
+  cancelAnimationFrame(raf);clearMoves();arm();state='replay';main.dataset.view=state;
+  $('shade').hidden=true;$('broadcast').hidden=false;
+  $('skip').focus({preventScroll:true});stamp=performance.now();reviewFrame(stamp);
+}
+function leaveReview(){
+  if(!review)return;
+  cancelAnimationFrame(raf);state=review.from;review=null;main.dataset.view='play';
+  $('broadcast').hidden=true;draw();
+  if(state!=='play'){
+    $('shade').hidden=false;$('watch').focus({preventScroll:true});
+  }else if(phase==='pitch'||document.hidden)pause();
+  else{stamp=performance.now();raf=requestAnimationFrame(frame)}
+}
+$('review').onclick=$('watch').onclick=instantReplay;$('skip').onclick=leaveReview;
 function modal(label,title,copy,action,fn,other,second,withBack=false){
+  $('watch').hidden=!(lastPlay.length&&(state==='pause'||state==='end'));
   $('eyebrow').textContent=label;$('heading').textContent=title;$('copy').innerHTML=copy;
   $('action').textContent=action;$('action').onclick=fn;$('other').textContent=other;$('other').onclick=second;
   $('back').hidden=!withBack;$('shade').hidden=false;$('action').focus({preventScroll:true});$('dialog').scrollTop=0;
 }
 function begin(){
   cancelAnimationFrame(raf);
+  lastPlay=[];strikeReel=[];$('review').hidden=true;
   rack.el.hidden=true;startingPoints=career;earned=0;clearMoves();
   $('shade').hidden=true;$('cover').hidden=true;$('best').hidden=true;field.hidden=false;$('stop').hidden=false;
   main.dataset.view='play';$('prompt').textContent='';$('callout').hidden=true;
@@ -814,6 +943,7 @@ function home(){
   $('cover').hidden=$('best').hidden=false;$('record').textContent=pad(best);$('play').focus({preventScroll:true});
 }
 function pause(){
+  if(review){leaveReview();if(state!=='play')return}
   if(state!=='play')return;clearMoves();state='pause';cancelAnimationFrame(raf);
   modal('Fudel '+game.runs+'  /  Tremp 3','TIME OUT','<p>Swing on <b>green</b>. Let wide pitches go.</p><p>Early goes left. Late goes right.<br>Four runs win.</p>','Resume',resume,'Title screen',home);
 }
@@ -825,7 +955,8 @@ function rules(){
   state='rules';modal('How to play','DOWN 3–0',`<p>America pitches nukes from orbit. Fudel bats, Tremp fields, Toly calls it.</p>
     <p>Tap, click or press <b>Space</b> when the ring turns <b>green</b>. Swing early for left field, late for right. A perfect hit clears the fence.</p>
     <p>Take wide pitches. Four balls earn a walk. Three strikes or a catch costs an out.</p>
-    <p>Score <em>four runs</em> before three outs. A tie goes to extras.</p>`,'Play ball',chooseBat,'Back',home);
+    <p>Score <em>four runs</em> before three outs. A tie goes to extras.</p>
+    <p>Tap <b>Replay</b> or press <b>R</b> to see the last call on Toly Cam.</p>`,'Play ball',chooseBat,'Back',home);
 }
 function finish(){
   state='end';clearMoves();const record=game.points>best;
@@ -840,7 +971,7 @@ function finish(){
    'Play again',chooseBat,'Copy score',share,true);
 }
 async function share(){
-  const msg='Fudel '+game.runs+', Tremp 3. '+game.homers+' HR against orbital nukes. Toly called it. '+game.points+' pts. '+location.origin+'/';
+  const msg='Toly Presents: Nuke Cuba From Orbit\nFudel '+game.runs+', Tremp 3. '+game.homers+' HR. '+game.points+' pts. '+location.origin+'/';
   try{await navigator.clipboard.writeText(msg);$('other').textContent='Copied!'}catch{
     const input=document.createElement('textarea');input.value=msg;input.readOnly=true;$('copy').replaceChildren(input);input.select();
   }
@@ -883,6 +1014,12 @@ for(const type of ['pointerup','pointercancel','lostpointercapture'])field.addEv
 document.addEventListener('keyup',e=>held.delete(e.code));
 document.addEventListener('keydown',e=>{
   if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(review){
+    if(['Escape','Space','Enter','KeyR','KeyP'].includes(e.code)){e.preventDefault();leaveReview()}
+    else if(e.code==='KeyM')$('audio').click();
+    return;
+  }
+  if(e.code==='KeyR'){instantReplay();return}
   if(state==='play'&&moves[e.code]){held.add(e.code);return}
   if(state==='locker'){if(e.key==='Escape'){e.preventDefault();home()}else rack.key(e);return}
   if(e.key==='Escape'||e.code==='KeyP'){

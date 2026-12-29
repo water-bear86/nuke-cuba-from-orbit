@@ -6,6 +6,11 @@
   ctx.scale(.5,.5);
   // Sign-painted, stepped varsity lettering. All caps sit on a common 100 by 120 grid.
   const chars = {
+    L:'M0 0H35V90H100V120H0Z',
+    Y:'M0 0H35L50 42L65 0H100L67 75V120H33V75Z',
+    P:'M0 0H82L100 18V64L82 82H35V120H0ZM35 27V55H65V27Z',
+    S:'M17 0H100V29H34V46H83L100 63V103L83 120H0V91H66V74H17L0 57V17Z',
+    ':':'M0 25H30V55H0ZM0 90H30V120H0Z',
     N:'M0 120V0H34L68 61V0H100V120H66L32 59V120Z',
     U:'M0 0H35V89H65V0H100V102L82 120H18L0 102Z',
     K:'M0 0H35V47H42L65 0H102L70 56L103 120H64L42 73H35V120H0Z',
@@ -55,11 +60,14 @@
     for(let i=0;i<10;i++){const r=i%2?d*.46:d,a=i*Math.PI/5;ctx.lineTo(r*Math.sin(a),-r*Math.cos(a))}
     ctx.closePath();ctx.fillStyle='#ffdb29';ctx.fill();ctx.restore();
   }
+  letters('TOLY PRESENTS:',173,9,362,33,14,4,heat,5);
+  ctx.save();ctx.translate(21,42);ctx.scale(.934,.934);
   letters('NUKE',125,26,477,148,10,18,ice,10);
   letters('CUBA',72,199,561,172,9,19,heat,12);
   letters('FROM ORBIT',111,410,436,56,14,7,ice,7);
   streak(87,418,-1); streak(555,418,1);
   star(64,110,32);star(631,108,29);
+  ctx.restore();
   const to=target.getContext('2d');to.imageSmoothingEnabled=false;to.drawImage(stamp,0,0,670,498);
   const sky=document.querySelector('#sky'), s=sky.getContext('2d');
   let seed=75621;

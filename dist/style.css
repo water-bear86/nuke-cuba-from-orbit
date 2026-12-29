@@ -285,3 +285,43 @@ h1{margin:0 0 1.65em;width:100%;font-size:1em}
   #tools{right:max(6px,env(safe-area-inset-right))}
   #ca{gap:.35em;padding:0 .4em}
 }
+
+/* Toly Cam */
+#game:not([data-view=play]) #review,
+#game[data-view=replay] :is(#hud,#tools,#prompt,#callout){display:none}
+#review,.channel,#skip{
+  position:absolute;top:max(var(--edge),env(safe-area-inset-top));
+  display:flex;align-items:center;gap:.7em;background:#0a0a34f0;
+  color:#fffce9;font:clamp(10px,1.6vmin,19px)/1 Press,monospace;
+  border:2px solid #908bc7;box-shadow:0 3px #06072988;
+  height:clamp(36px,5.6vmin,60px);padding:0 1em;text-transform:uppercase;
+}
+#review,.channel{left:max(var(--pad),env(safe-area-inset-left))}
+#review{top:calc(max(var(--edge),env(safe-area-inset-top)) + max(65px,7.5vmin));color:var(--yellow)}
+#review::before,#watch::before{
+  content:"";display:inline-block;width:1.35em;height:.98em;background:currentColor;
+  clip-path:polygon(0 50%,50% 0,50% 50%,100% 0,100% 100%,50% 50%,50% 100%)
+}
+#watch{color:var(--yellow);padding:.8em .6em .2em}
+#watch::before{margin-right:.5em;vertical-align:-.06em}
+#broadcast{position:absolute;inset:0;pointer-events:auto}
+.channel{padding-left:0;color:var(--yellow);border:0}
+.channel b{display:grid;place-items:center;height:100%;padding:0 1em;background:#e72642;color:#fff;font-weight:400}
+#skip{right:max(var(--pad),env(safe-area-inset-right))}
+#skip:hover,#review:hover{border-color:#fff4bb}
+#skip:focus-visible{outline-offset:3px}
+#ruling{
+  position:absolute;left:50%;top:23%;transform:translate(-50%,-50%) rotate(-4deg) skewX(-6deg);
+  color:#ffe440;font:min(5.8vh,5.7vw)/1.2 Press;white-space:nowrap;
+  text-shadow:0 .12em #aa2543,0 .21em #0d062f;paint-order:stroke fill;-webkit-text-stroke:.16em #0d062f;
+}
+#progress{position:absolute;bottom:0;background:#ffe440;height:5px;width:100%;transform-origin:0}
+@media(orientation:landscape) and (max-height:520px){
+  #review{top:61px;min-height:30px;height:30px}
+  .channel,#skip{top:9px;height:32px}
+}
+@media(max-width:440px){
+  #review{top:calc(max(15px,env(safe-area-inset-top)) + 65px)}
+  #ruling{top:26%}
+  .channel,#skip{font-size:clamp(8px,2.6vw,11px)}
+}
