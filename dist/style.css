@@ -61,7 +61,7 @@ h1{margin:0 0 1.65em;width:100%;font-size:1em}
  #cover{background:#04043e}
  h1{position:absolute;width:min(82vw,48vh);top:max(8.8%,60px);left:48%;transform:translateX(-50%);margin:0}
  .intro .play{position:absolute;font-size:clamp(18px,min(4vw,2.8vh),32px);bottom:max(9%,63px)}
- .intro .small{position:absolute;bottom:max(2%,env(safe-area-inset-bottom));padding:.8em}
+ .choices{position:absolute;bottom:var(--notice)} .intro .small{padding:.8em .5em}
  #best{font-size:12px;gap:.55em}
  
  #field{background-size:cover}
@@ -73,7 +73,7 @@ h1{margin:0 0 1.65em;width:100%;font-size:1em}
 @media (max-aspect-ratio: 1/1) and (min-aspect-ratio: 3/4){
  h1{left:33%;width:51vw;top:15%}
  .poster{height:77%;background-position:76% bottom;mask-image:linear-gradient(transparent 1%,black 14%)}
- .intro .play,.intro .small{left:26%;transform:translateX(-50%)}
+ .intro .play,.choices{left:26%;transform:translateX(-50%)}
 }
 @media (max-height:520px) and (orientation:landscape){
  #tools,#hud,#best{height:36px;top:9px}
@@ -325,4 +325,55 @@ h1{margin:0 0 1.65em;width:100%;font-size:1em}
 @media(max-width:440px){
   #ruling{top:26%}
   .channel,#skip{font-size:clamp(8px,2.6vw,11px)}
+}
+
+
+/* Player challenges */
+.choices{display:flex;align-items:center;justify-content:center;white-space:nowrap}
+#versus{color:#ffea51;display:flex;align-items:center;gap:.45em}
+#versus svg{height:1.15em;width:1.15em}
+#lobby{position:absolute;inset:0;overflow-y:auto;text-align:center;display:grid;justify-items:center;align-items:safe center;
+  background:linear-gradient(#0503378c,#0f093690 45%,#070628ec),url(park.webp) center/cover}
+#leaveHill{position:absolute;top:var(--edge);left:var(--pad);padding:.45em;color:#ffedbd}
+#hillCard{width:min(92vw,600px);padding:clamp(66px,9vh,90px) 0 30px;font-size:clamp(15px,min(1.58vw,2.5vh),20px);text-shadow:2px 3px #08042e}
+#hillCard h2{font:clamp(19px,4vw,38px)/1.32 Press;letter-spacing:-.045em;transform:rotate(-3deg) skew(-8deg);
+  color:#ffe44b;margin:0 auto .72em;text-shadow:0 .09em #ff772c,0 .19em #ae1148,0 .28em #090532}
+#hillCard p{line-height:1.4;text-wrap:balance;margin:.8em auto}
+#hillCard strong,#hillCard label{color:#ffec74}
+#hillCard .play{margin:1em auto .8em;font-size:clamp(12px,1em,20px);min-width:14em}
+#hillCard button:disabled{opacity:.58;cursor:wait}
+#hillCard .small{padding:.75em .65em;font-size:1em}
+#hillCard .lineup{background:#080731ef;box-shadow:0 5px #060329,inset 0 -5px #201853;border:3px solid #9f9ae5;padding:.8em 1em;line-height:1.48}
+#hillCard .lineup svg{width:2.2em;height:2.2em;vertical-align:middle}
+#hillCard .lineup b{color:#ffe03e}
+#hillCard .lineup .champ{display:flex;gap:1em;align-items:center;justify-content:center}
+#hillCard .champ strong{font:clamp(12px,2.7vw,20px)/1.4 Press;color:#fff}
+#hillCard .stat{display:flex;justify-content:space-between;align-items:center;gap:.6em;font-size:1.07em;padding:.4em .2em}
+#hillCard .stat+.stat{border-top:2px dashed #45436e}
+#hillCard .note{color:#bbf8ff;font-size:.92em}
+#hillCard input,#hillCard select{font:inherit;color:#fff;border:2px solid #9f9ae5;background:#0c0a39;padding:.46em;max-width:95%}
+#hillCard input{width:13em;text-transform:uppercase}
+#hillCard input[readonly]{text-transform:none;font:14px monospace;width:100%;user-select:text}
+#hillCard #hint{color:#ffad91;min-height:1.3em}
+#hillCard .alt{color:#97ffec}
+#hillCard a{color:#86f9ff}
+#actions .alt{min-width:8em;background:#110c49;border:2px solid #8b83d5;margin:.22em;box-shadow:0 3px #07032e}
+#actions .alt+.alt{color:#fee354}
+#actions .alt:hover{border-color:#ffe440}
+@media(max-width:350px){#actions .alt{min-width:7em}}
+.h2h .teams>div{min-width:9.5em}
+.h2h .situation{justify-content:center}
+.h2h .bases{display:none}
+@media(max-width:390px){#hud.h2h{font-size:clamp(9px,2.8vw,11px)}}
+#hillCard .walletKey{font:13px/1.6 monospace;overflow-wrap:anywhere;user-select:text;color:#a5ffe2}
+@media(max-width:600px){
+ #hillCard{font-size:15px}
+ #hillCard .small{padding:.83em .43em}
+ #hillCard .lineup{padding:.75em .55em}
+ #hillCard h2{font-size:clamp(18px,5.1vw,26px)}
+ #hillCard .champ{gap:.55em}
+}
+@media(orientation:landscape) and (max-height:520px){
+ #hillCard{padding-top:25px;width:min(72vw,540px);font-size:14px}
+ #hillCard h2{font-size:20px}
 }

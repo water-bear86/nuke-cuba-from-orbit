@@ -1,0 +1,12 @@
+{
+  "name": "orbital-baseball",
+  "private": true,
+  "dependencies": {
+    "@solana/addresses": "^8.7.0",
+    "@solana/instructions": "^8.7.0",
+    "@solana/transaction-messages": "^8.7.0",
+    "@solana/transactions": "^8.7.0",
+    "@vercel/blob": "3.0.1",
+    "bs58": "6.0.0"
+  }
+}

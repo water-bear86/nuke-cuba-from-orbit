@@ -35,10 +35,17 @@
     <section class="intro" aria-label="Title screen">
       <h1><canvas id="logo" width="670" height="498" role="img" aria-label="Toly Presents: Nuke Cuba From Orbit">Toly Presents: Nuke Cuba From Orbit</canvas></h1>
       <button class="play" id="play"><img src="ball.svg" alt="">Play Ball</button>
-      <button id="rules" class="small">How to play</button>
+      <div class="choices">
+        <button id="versus" class="small"><svg aria-hidden="true"><use href="#cup"/></svg> PvP</button>
+        <button id="rules" class="small">How to play</button>
+      </div>
     </section>
     <footer class="disclaimer"><strong>Satire.</strong> Dont nuke anyone, we wouldnt endorse that behaviour.</footer>
   </div>
+  <section id="lobby" hidden aria-label="Player challenges">
+    <button id="leaveHill" class="small">‹ Back</button>
+    <div id="hillCard"></div>
+  </section>
   <section id="locker" hidden aria-labelledby="selectHeading">
     <button id="leaveRack" class="small">‹ Back</button>
     <div class="loadout">
@@ -55,7 +62,7 @@
   <div id="field" hidden>
     <canvas id="arena" aria-label="Bat for Fudel against Tremp. Tap or press space in the green ring. Take wide pitches."></canvas>
     <div id="hud" aria-label="Scoreboard">
-      <div class="teams"><div>Tremp <b>3</b></div><div>Fudel <b id="runs">0</b></div></div>
+      <div class="teams"><div><span id="rival">Tremp</span> <b id="targetFeet">3</b></div><div><span id="side">Fudel</span> <b id="runs">0</b></div></div>
       <div class="situation"><span id="inning">BOT 9</span><div class="bases" id="bases"><i></i><i></i><i></i></div></div>
       <div class="counts"><span id="count">0-0</span><span id="outs">0 OUT</span></div>
     </div>
@@ -97,5 +104,6 @@
 </main>
 <script src="title.js"></script>
 <script src="ballgame.js"></script><script src="rack.js"></script>
+<script src="duel.js"></script><script src="challenges.js"></script>
 <script src="sound.js"></script><script src="game.js"></script>
 </body></html>

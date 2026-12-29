@@ -60,6 +60,19 @@ let career=Math.max(best,Number(read('career'))||0);
 let selected=Number(read('bat'))||0;
 if(!bats[selected]||bats[selected].cost>career)selected=0;
 let earned=0,startingPoints=career;
+let match=null;
+const pvp=new ChallengeLobby(home,async round=>{
+  arm();
+  if(await ready===false)throw Error('Field failed to load. Reload to retry.');
+  if(state!=='lobby')return;
+  match=round;selected=0;begin();
+});
+function enterLobby(code=''){
+  state='lobby';match=null;sound.scene('quiet');cancelAnimationFrame(raf);clearMoves();
+  rack.el.hidden=$('cover').hidden=$('shade').hidden=$('best').hidden=field.hidden=$('stop').hidden=true;
+  main.dataset.view='lobby';pvp.open(code);
+}
+$('versus').onclick=()=>enterLobby();
 const rack=new BatRack(start,home,i=>sound.pickup(i));
 function chooseBat(){
   arm();sound.scene('locker');cancelAnimationFrame(raf);clearMoves();
@@ -68,6 +81,7 @@ function chooseBat(){
   rack.open(selected,career);
 }
 function bank(){
+  if(match)return;
   const added=game.points-earned;
   if(added<=0)return;
   earned=game.points;career=Math.max(career,Number(read('career'))||0)+added;
@@ -113,6 +127,17 @@ function resize(){
 }
 window.addEventListener('resize',resize);
 function hud(){
+  $('hud').classList.toggle('h2h',!!match);
+  $('rival').textContent=match?'Target':'Tremp';$('side').textContent=match?'You':'Fudel';
+  $('targetFeet').textContent=match?(match.target??'...'):3;
+  if(match){
+    $('runs').textContent=game.feet;
+    $('inning').textContent='P '+game.pitches+'/6';
+    $('outs').textContent=game.homers+' HR';
+    $('count').textContent='FT';
+    $('count').setAttribute('aria-label',game.feet+' feet');
+    return;
+  }
   $('runs').textContent=game.runs;
   $('inning').textContent='BOT '+game.inning;
   $('outs').textContent=game.outs+' OUT';
@@ -140,6 +165,12 @@ function windup(){
   setPhase('ready');pose=0;swung=-8;waiting=false;missed=false;strikeLevel=0;
   prevOrigin=pitch?pitch.origin:.5;pitch=game.pitch();
   $('prompt').textContent='';
+  if(match){
+    hud();
+    if(pitch.id===0)banner('SIX PITCHES','Swing on green. Uncaught feet count.',1.85);
+    else if(pitch.id===5)banner('LAST PITCH',game.feet+' FT',.83);
+    return;
+  }
   if(pitch.warm)banner('BOTTOM 9TH','Fudel trails 3–0. Four runs win.',1.48);
   else if(game.extra()){
     hud();banner('EXTRAS!','Tie game. Runner on second.',1.46);
@@ -152,7 +183,8 @@ function launch(){
 }
 function swing(){
   if(state!=='play'||phase!=='pitch'||missed)return;
-  const delta=elapsed-pitch.duration;
+  const ms=Math.round(elapsed*1000);
+  const delta=(match?ms/1000:elapsed)-pitch.duration;
   if(pitch.warm&&delta<-pitch.window){return}
   arm();swung=clock;
   if(pitch.wide||Math.abs(delta)>pitch.window){
@@ -160,7 +192,7 @@ function swing(){
     $('prompt').textContent=pitch.wide?'Chased it!':'Too early!';return;
   }
   const move=stance();
-  fly=game.drive(pitch,delta,move);fly.move=move;fly.before=game.bases;waiting=false;setPhase('contact');
+  fly=match?game.swing(pitch,ms,move):game.drive(pitch,delta,move);fly.move=move;fly.before=game.bases;waiting=false;setPhase('contact');
   $('prompt').textContent='';$('callout').hidden=true;
   sound.bat(selected,fly.bunt);
   if(fly.bunt){spark(zx,zy,7,['#fff','#ffdf6c']);return}
@@ -237,7 +269,7 @@ function advance(dt){
     if(previous<impactAt&&age>=impactAt)strikeImpact();
     if(strikeLevel===3&&age>=runAt){
       setPhase('escape');sparks=[];
-    }else if(age>1.32)windup();
+    }else if(age>1.32)nextPlay();
   }else if(phase==='escape'){
     if(age<jumpAt&&Math.floor(age*10)!==Math.floor(previous*10))sound.step();
     if(previous<jumpAt&&age>=jumpAt){sound.jump(splashAt-jumpAt)}
@@ -925,12 +957,13 @@ function modal(label,title,copy,action,fn,other,second,withBack=false){
   $('back').hidden=!withBack;$('shade').hidden=false;$('action').focus({preventScroll:true});$('dialog').scrollTop=0;
 }
 function begin(){
+  pvp.hide();
   cancelAnimationFrame(raf);
   lastPlay=[];strikeReel=[];reviewed=false;
   rack.el.hidden=true;startingPoints=career;earned=0;clearMoves();
   $('shade').hidden=true;$('cover').hidden=true;$('best').hidden=true;field.hidden=false;$('stop').hidden=false;
   main.dataset.view='play';$('prompt').textContent='';$('callout').hidden=true;
-  state='play';game=new Ballgame(selected);clock=shudder=bannerEnd=0;pitch=fly=null;sparks=[];hud();resize();windup();
+  state='play';game=match?new Duel(match.seed):new Ballgame(selected);clock=shudder=bannerEnd=0;pitch=fly=null;sparks=[];hud();resize();windup();
   sound.scene('live');stamp=performance.now();frame(stamp);
 }
 async function start(index){
@@ -944,6 +977,8 @@ async function start(index){
   begin();
 }
 function home(){
+  pvp.hide();match=null;selected=Number(read('bat'))||0;
+  if(!bats[selected]||bats[selected].cost>career)selected=0;
   sound.scene('quiet');
   rack.el.hidden=true;clearMoves();
   state='home';cancelAnimationFrame(raf);main.dataset.view='home';$('shade').hidden=field.hidden=$('stop').hidden=true;
@@ -953,6 +988,10 @@ function pause(){
   if(review)leaveReview();
   sound.scene('quiet');
   if(state!=='play')return;clearMoves();state='pause';cancelAnimationFrame(raf);
+  if(match){
+    modal('PvP  /  '+game.feet+' FT','TIME OUT','<p>Six pitches. Uncaught hits count.<br>The five-minute clock keeps running.</p>','Resume',resume,'Leave round',()=>enterLobby());
+    return;
+  }
   modal('Fudel '+game.runs+'  /  Tremp 3','TIME OUT','<p>Swing on <b>green</b>. Let wide pitches go.</p><p>Early goes left. Late goes right.<br>Four runs win.</p>','Resume',resume,'Title screen',home);
 }
 function resume(){
@@ -969,6 +1008,12 @@ function rules(){
     <p>Toly Cam automatically replays hits, catches and strikeouts. Tap <b>Skip</b> or press <b>Space</b> to get back to the game.</p>`,'Play ball',chooseBat,'Back',home);
 }
 function finish(){
+  if(match){
+    const round=match;
+    state='lobby';match=null;clearMoves();sound.scene('quiet');
+    $('stop').hidden=field.hidden=true;main.dataset.view='lobby';
+    pvp.finish(round,game.inputs);return;
+  }
   state='end';clearMoves();const record=game.points>best;
   if(record){best=game.points;save('best',best)}
   sound.finish(game.won);
@@ -1023,6 +1068,10 @@ function release(e){
 for(const type of ['pointerup','pointercancel','lostpointercapture'])field.addEventListener(type,release);
 document.addEventListener('keyup',e=>held.delete(e.code));
 document.addEventListener('keydown',e=>{
+  if(state==='lobby'){
+    if(e.key==='Escape')home();
+    return;
+  }
   if(e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
   if(review){
     if(['Escape','Space','Enter','KeyR','KeyP'].includes(e.code)){e.preventDefault();leaveReview()}
@@ -1047,4 +1096,6 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
 window.addEventListener('blur',pause);
+const invite=new URL(location.href).searchParams.get('duel');
+if(invite||new URL(location.href).searchParams.has('pvp'))enterLobby(invite||'');
 })();

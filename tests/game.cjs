@@ -33,6 +33,8 @@ for(const [width,height,reduced=false] of [[1280,720],[390,844],[844,390],[360,7
  win.requestAnimationFrame=fn=>{nextFrame=fn;return 1};win.cancelAnimationFrame=()=>{nextFrame=null};
  $('hud').getBoundingClientRect=()=>({bottom:width===390?67:76});
  win.Ballgame=G;
+ win.eval(code('duel.js')+'\nwindow.Duel=Duel;');
+ win.eval(code('challenges.js')+'\nwindow.ChallengeLobby=ChallengeLobby;');
  win.eval(code('sound.js')+'\nwindow.ArcadeSound=ArcadeSound;');
  win.eval(code('rack.js')+'\nwindow.BatRack=BatRack;');
  let patched=code('game.js').replace(/const ready=Promise.all[\s\S]*?catch\(\(\)=>false\);/,`for(const [key,img] of Object.entries(window.assets))art[key.split('.')[0]]=img;const ready=Promise.resolve(true);`);
@@ -70,7 +72,7 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
   }
   assert($('broadcast').hidden,'automatic replay failed to finish');
   assert.equal(snapshot(),frozen);
-  assert(q.state==='end'||(q.state==='play'&&q.phase==='ready'));
+  assert(q.state==='end'||q.state==='lobby'||(q.state==='play'&&q.phase==='ready'));
   highlights.push(seen);
  };
  const frame=(sec=0,name)=>{for(let i=0;i<Math.round(sec*200);i++)step();q.draw();if(screenshots&&name)fs.writeFileSync(__dirname+'/screenshots/test-'+width+name+'.jpg',canvas.toBuffer('image/jpeg',90))};
@@ -215,6 +217,33 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  console.log('PASS automatic replays, no duplicate runs or pitches, skip, mute and unmute');
  console.log('PASS Toly Cam, skip, pauses, full strikeout and unchanged game and career');
  console.log('PASS rack, career, secret moves, key release, satellite');
+ key('KeyP');$('other').click();assert.equal(q.state,'home');
+ const server=require(dir+'showdown.cjs');
+ const rooms=new Map(),later={now:100000000};
+ const run=server.handler({
+  async read(k){return rooms.get(k)},async create(k,v){rooms.set(k,v)},
+  async update(k,fn){const data=await fn(rooms.get(k));rooms.set(k,data);return data}
+ },null,()=>later.now);
+ win.fetch=async(url,{body})=>({ok:true,json:async()=>run(JSON.parse(body),'A')});
+ const tick=()=>new Promise(r=>setImmediate(r));
+ $('versus').click();await tick();
+ assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/KING OF THE HILL/);
+ const playHill=async()=>{
+   $('actions').querySelector('button').click();await tick();assert.equal(q.state,'play');
+   assert(q.match instanceof win.Duel);
+ };
+ const banked=win.localStorage.getItem('fudel.career');
+ await playHill();
+ for(let i=0;i<6;i++){toPitch();frame(q.pitch.duration);key('Space');assert.equal(q.phase,'contact');later.now+=6000;frame(3.3)}
+ await tick();
+ assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/CROWN YOURS/);assert.equal(q.match.feet,2850);
+ assert.equal(win.localStorage.getItem('fudel.career'),banked);
+ $('actions').querySelector('button').click();await tick();
+ await playHill();later.now+=40000;frame(45);await tick();assert.equal(q.state,'lobby');assert.equal(q.match.inputs.length,6);
+ assert.equal(q.match.feet,0);assert.match($('hillCard').textContent,/CROWN HELD/);
+ $('leaveHill').click();assert.equal(q.state,'home');
+ $('play').click();await confirmBat(0);assert.equal($('rival').textContent,'Tremp');assert(q.match instanceof G);
+ console.log('PASS playable hill, six hits and misses, career isolation, return to solo');
  win.close();
  console.log('PASS '+width+' : miss radius (2, 1), catch and homer (0), pause, reset'+(reduced?' with reduced motion':''));
  console.log('PASS '+width+' x '+height+' : play / pause / hit / take / win / replay / loss');
