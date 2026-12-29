@@ -14,7 +14,9 @@ An unofficial, fan-made parody.
 
 Pick a bat. The first pitch waits for you. Tap, click or press **Space** when the ring turns green. Let wide pitches go.
 
-Tap **Replay** or press **R** to watch the last call on Toly Cam. A strikeout brings back all three strikes and the dive. Instant replay is also available from the pause and final score screens. Press **Escape** or tap **Skip** to leave the replay.
+Toly Cam cuts in automatically after hits, catches and strikeouts. Tap **Skip** or press **Space** to get straight to the next pitch. For the full replay, press **R** or choose **Instant replay** on the pause or final score screen.
+
+Every bat has its own sound on contact. Press **M** or tap the speaker to mute or unmute. Pause to adjust the game volume. It starts at 30% and your browser remembers your setting.
 
 Score four runs before Tremp gets three outs. A tie sends you to extra innings with a runner on second. If a Tremp drops one, watch his hat.
 

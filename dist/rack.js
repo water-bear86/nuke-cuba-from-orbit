@@ -109,7 +109,7 @@ class BatRack {
     document.getElementById('perk').textContent=spec.perk;
     this.equip.disabled=short>0;
     this.equip.textContent=short>0?short.toLocaleString('en-US')+' PTS TO GO':'Play ball';
-    if(playSound)this.sound(340+index*68,640+index*104,.117,.06,'triangle');
+    if(playSound)this.sound(index);
   }
   key(e){
     if(e.key==='ArrowLeft'||e.key==='ArrowRight'){

@@ -62,7 +62,6 @@
     <div id="callout" aria-live="polite"><strong></strong><span></span></div>
     <div id="prompt"></div>
   </div>
-  <button id="review" title="Instant replay (R)" aria-label="Instant replay" aria-keyshortcuts="R" hidden>Replay</button>
   <div id="broadcast" hidden>
     <div class="channel"><b>Replay</b> Toly Cam</div>
     <div id="ruling" aria-live="polite"></div>
@@ -85,6 +84,10 @@
     <div id="eyebrow"></div>
     <h2 id="heading"></h2>
     <div id="copy"></div>
+    <label id="level" hidden>Volume
+      <input id="gameVolume" type="range" min="0" max="100" step="1" value="30" aria-label="Game volume">
+      <output id="volumeValue" for="gameVolume">30%</output>
+    </label>
     <button id="action" class="play"></button>
     <button id="watch" class="small" hidden>Instant replay</button>
     <button id="other" class="small"></button>
@@ -93,5 +96,6 @@
   </div>
 </main>
 <script src="title.js"></script>
-<script src="ballgame.js"></script><script src="rack.js"></script><script src="game.js"></script>
+<script src="ballgame.js"></script><script src="rack.js"></script>
+<script src="sound.js"></script><script src="game.js"></script>
 </body></html>

@@ -33,6 +33,7 @@ for(const [width,height,reduced=false] of [[1280,720],[390,844],[844,390],[360,7
  win.requestAnimationFrame=fn=>{nextFrame=fn;return 1};win.cancelAnimationFrame=()=>{nextFrame=null};
  $('hud').getBoundingClientRect=()=>({bottom:width===390?67:76});
  win.Ballgame=G;
+ win.eval(code('sound.js')+'\nwindow.ArcadeSound=ArcadeSound;');
  win.eval(code('rack.js')+'\nwindow.BatRack=BatRack;');
  let patched=code('game.js').replace(/const ready=Promise.all[\s\S]*?catch\(\(\)=>false\);/,`for(const [key,img] of Object.entries(window.assets))art[key.split('.')[0]]=img;const ready=Promise.resolve(true);`);
  assert.equal(patched.includes("new Image"),false);
@@ -42,6 +43,10 @@ scorchedFielder=(...args)=>{window.sootCount++;singe(...args)};
 window.qa={advance,draw,get phase(){return phase},get state(){return state},get match(){return game},get pitch(){return pitch},get flight(){return fly},get elapsed(){return elapsed},get wait(){return waiting},get damage(){return strikeLevel},forceStrike:()=>pitch.wide=false,forceBall:()=>pitch.wide=true};
 })();`));
  const q=win.qa;
+ const pickups=[],contacts=[];
+ const {pickup,bat}=win.ArcadeSound.prototype;
+ win.ArcadeSound.prototype.pickup=function(i){pickups.push(i);pickup.call(this,i)};
+ win.ArcadeSound.prototype.bat=function(i,bunt){contacts.push([i,bunt,this.mode]);bat.call(this,i,bunt)};
  const ca='ByThw8gn3RgGVrWif8BbuY5Wvx6hT5Xf3U49HEtcpump';
  assert.equal($('mint').textContent,ca);
  let copied;
@@ -51,13 +56,30 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  win.navigator.clipboard.writeText=async()=>{throw Error('denied')};
  $('ca').click();await new Promise(r=>setImmediate(r));
  assert.equal(win.getSelection().toString(),ca);assert.equal(q.state,'home');
- const frame=(sec=0,name)=>{for(let i=0;i<Math.round(sec*200);i++)q.advance(.005);q.draw();if(screenshots&&name)fs.writeFileSync(__dirname+'/screenshots/test-'+width+name+'.jpg',canvas.toBuffer('image/jpeg',90))};
+ const highlights=[];
+ const step=()=>{
+  q.advance(.005);
+  if(q.state!=='replay')return;
+  assert(['result','escape','orbit'].includes(q.phase),'routine pitch interrupted');
+  const snapshot=()=>JSON.stringify([q.match.runs,q.match.outs,q.match.points,q.match.bases,win.localStorage.getItem('fudel.career')]);
+  const frozen=snapshot(),seen=new Set();
+  assert(!$('broadcast').hidden);
+  for(let i=1,now=win.performance.now();q.state==='replay'&&i<=65;i++){
+    nextFrame(now+i*80);
+    if(q.state==='replay')seen.add($('ruling').textContent);
+  }
+  assert($('broadcast').hidden,'automatic replay failed to finish');
+  assert.equal(snapshot(),frozen);
+  assert(q.state==='end'||(q.state==='play'&&q.phase==='ready'));
+  highlights.push(seen);
+ };
+ const frame=(sec=0,name)=>{for(let i=0;i<Math.round(sec*200);i++)step();q.draw();if(screenshots&&name)fs.writeFileSync(__dirname+'/screenshots/test-'+width+name+'.jpg',canvas.toBuffer('image/jpeg',90))};
  const key=code=>d.dispatchEvent(new win.KeyboardEvent("keydown",{code,key:code,bubbles:true,cancelable:true}));
  const verifyReplay=titles=>{
   const from=q.state;
   const snapshot=()=>JSON.stringify([q.match,q.phase,q.elapsed,q.flight,q.pitch,win.localStorage.getItem('fudel.career')]);
   const before=snapshot();
-  $(from==='play'?'review':'watch').click();
+  if(from==='play')key('KeyR');else $('watch').click();
   assert.equal(q.state,'replay');assert.equal($('broadcast').hidden,false);
   key('Space');assert.equal(q.state,from);assert.equal(snapshot(),before);
   key('KeyR');assert.equal(q.state,'replay');
@@ -70,7 +92,7 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
   for(const title of titles)assert(seen.has(title),title+' missing from '+[...seen]);
  };
  assert.equal(d.title,'Toly Presents: Nuke Cuba From Orbit');assert.equal($('logo').getAttribute('aria-label'),d.title);
- const toPitch=()=>{for(let i=0;q.phase!=='pitch'&&i<1400;i++)q.advance(.005);assert.equal(q.phase,'pitch')};
+ const toPitch=()=>{for(let i=0;q.phase!=='pitch'&&i<1400;i++)step();assert.equal(q.phase,'pitch')};
  const confirmBat=async (i=0)=>{
   assert.equal(q.state,'locker');$('rack').children[i].click();$('equip').click();await new Promise(r=>setImmediate(r));
   assert.equal(q.state,'play');assert.equal(q.match.bat,i);
@@ -79,12 +101,17 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  $('rack').children[5].click();assert.equal($('equip').disabled,true);$('equip').click();assert.equal(q.state,'locker');
  key('ArrowRight');assert.equal($('rack').children[0].getAttribute('aria-pressed'),'true');
  key('Escape');assert.equal(q.state,'home');$('play').click();await confirmBat();
+ assert.deepEqual(pickups,[5,0,0]);assert.equal(contacts.length,0);
  assert.equal(q.state,"play");frame(3.57,'ready');assert(q.wait);
- key('KeyR');assert.equal(q.state,'play');assert($('review').hidden);
- key("KeyP");assert.equal(q.state,'pause');$('action').click();assert.equal(q.state,'play');
+ key('KeyR');assert.equal(q.state,'play');assert($('broadcast').hidden);
+ key("KeyP");assert.equal(q.state,'pause');assert(!$('level').hidden);assert.equal($('gameVolume').value,'30');
+ const volumeTo=n=>{$('gameVolume').value=n;$('gameVolume').dispatchEvent(new win.Event('input'))};
+ volumeTo(16);assert.equal(win.localStorage.getItem('fudel.volume'),'16');volumeTo(0);assert.equal(win.localStorage.getItem('fudel.muted'),'1');
+ key('KeyM');assert.equal($('gameVolume').value,'16');assert.equal($('volumeValue').textContent,'16%');
+ $('action').click();assert.equal(q.state,'play');
  key("Space");assert.equal(q.phase,"contact");frame(.07,'hit');frame(.88,'diamond');frame(1.02,'result');assert.equal(q.match.runs,1);
  verifyReplay(['HOME RUN!','CALL STANDS!']);
- toPitch();frame(.3);const frozen=q.elapsed;key('KeyR');$('skip').click();
+ toPitch();assert.equal(highlights.length,0,'duplicate replay');frame(.3);const frozen=q.elapsed;key('KeyR');$('skip').click();
  assert.equal(q.state,'pause');assert.equal(q.elapsed,frozen);verifyReplay(['HOME RUN!']);$('action').click();
  toPitch();q.forceBall();frame(q.pitch.duration+.29);assert.equal(q.match.balls,1);
  toPitch();q.forceStrike();frame(q.pitch.duration*.54,'pitch');key('Space');frame(q.pitch.duration*.55+.34);assert.equal(q.match.strikes,1);
@@ -110,6 +137,7 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
    frame(.65,out===1?'splash':null);assert.equal(q.state,'play');assert.equal(q.phase,'escape');
    frame(.61,out===1?'swim':null);
    frame(.37);assert.equal(q.match.outs,out);assert.equal(q.match.runs,1);
+   for(const title of ['STRIKE 1!','STRIKE 2!','STRIKE 3!','CALL STANDS!','OUT TO SEA!'])assert(highlights.at(-1).has(title));
    if(out<3){assert.equal(q.phase,'ready');assert.equal(q.damage,0)}
  }
  assert.equal(q.state,'end');assert.ok(!q.match.won);
@@ -125,16 +153,19 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
   $('play').click();await confirmBat();
   toPitch();frame(q.pitch.duration-early*q.pitch.window);key('Space');
   assert.equal(q.phase,'contact');frame(.27);assert.equal(q.phase,'fly');
-  for(let i=0;q.phase==='fly'&&i<350;i++)q.advance(.005);
+  for(let i=0;q.phase==='fly'&&i<350;i++)step();
   assert.equal(q.phase,'result');assert.equal(q.flight.blast,!!targets);
   assert.equal(q.flight.bases,bases);assert.equal(q.match.outs,Number(!bases));
   assert.equal(q.match.homers,Number(bases===4));
   assert.equal($('callout').classList.contains('low'),!!targets);
   win.sootCount=0;frame(.18,name+'Pop');assert.equal(win.sootCount,targets);
   frame(.29,name+'Fade');key('KeyP');assert.equal(q.state,'pause');$('action').click();
-  if(name==='caught')verifyReplay(['CAUGHT!','CALL STANDS!']);
+  const prior=highlights.length;
   win.sootCount=0;frame(.5,name+'End');assert.equal(win.sootCount,targets);
-  win.sootCount=0;frame(.63);assert.equal(q.phase,'ready');assert.equal(win.sootCount,0);
+  frame(.63);assert.equal(q.phase,'ready');win.sootCount=0;q.draw();assert.equal(win.sootCount,0);
+  assert.equal(highlights.length,prior+1);
+  assert(highlights.at(-1).has(({single:'SINGLE!',double:'DOUBLE!',caught:'CAUGHT!',homer:'HOME RUN!'})[name]));
+  if(name==='caught')verifyReplay(['CAUGHT!','CALL STANDS!']);
  }
  const up=code=>d.dispatchEvent(new win.KeyboardEvent("keyup",{code,key:code,bubbles:true}));
  $('field').setPointerCapture=()=>{};
@@ -161,13 +192,27 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
   frame(1.5);assert.equal(q.state,'end');
  }
  for(let i=0;i<6;i++){
+   const before=contacts.length;
    $('play').click();await confirmBat(i);frame(3.5,'bat'+i);
+   assert.equal(pickups.at(-1),i);assert.equal(contacts.length,before);
+   key('Space');assert.deepEqual(contacts.at(-1),[i,false,'live']);frame(2);
+   if(i<5){toPitch();assert.deepEqual(contacts.at(-1),[i,false,'replay'])}
  }
- key('Space');frame(2);
+ console.log('PASS distinct pickups with no hit preview, all six bats, sound level and mute memory');
  for(let j=0;j<3;j++){toPitch();q.forceStrike();frame(q.pitch.duration);key('Space');frame(2)}
  frame(1.5,'orbit');assert.equal(q.phase,'orbit');frame(1,'orbitHit');assert(q.flight.returned);
  frame(1.8);assert.equal(q.state,'end');assert.equal(win.localStorage.getItem('fudel.bat'),'5');
+ assert(highlights.at(-1).has('RETURN TO SENDER'));
+ assert(highlights.some(seen=>seen.has('BUNT!')));
  verifyReplay(['HOME RUN!','RETURN TO SENDER']);
+ $('action').click();await confirmBat();toPitch();frame(1.6);key('Space');
+ for(let i=0;q.state==='play'&&i<770;i++)q.advance(.005);
+ assert.equal(q.state,'replay');key('KeyM');assert.equal(win.localStorage.getItem('fudel.muted'),'1');
+ $('skip').click();assert.equal(q.state,'play');assert.equal(q.phase,'ready');
+ assert.equal(q.match.runs,1);assert.equal(q.match.pitches,2);assert.equal($('audio').getAttribute('aria-pressed'),'true');
+ $('audio').click();assert.equal(win.localStorage.getItem('fudel.muted'),'0');toPitch();
+ assert.equal(q.match.pitches,2);
+ console.log('PASS automatic replays, no duplicate runs or pitches, skip, mute and unmute');
  console.log('PASS Toly Cam, skip, pauses, full strikeout and unchanged game and career');
  console.log('PASS rack, career, secret moves, key release, satellite');
  win.close();
