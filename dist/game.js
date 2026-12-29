@@ -845,6 +845,21 @@ async function share(){
     const input=document.createElement('textarea');input.value=msg;input.readOnly=true;$('copy').replaceChildren(input);input.select();
   }
 }
+let caTimer;
+$('ca').onclick=async()=>{
+  const mint=$('mint'),status=$('caStatus');
+  try{
+    await navigator.clipboard.writeText(mint.textContent);
+    status.className='';
+    status.textContent='CA copied!';
+  }catch{
+    window.getSelection()?.selectAllChildren(mint);
+    status.className='manual';
+    status.textContent='Select and copy the CA';
+  }
+  clearTimeout(caTimer);
+  caTimer=setTimeout(()=>status.textContent='',2000);
+};
 $('play').onclick=chooseBat;$('rules').onclick=rules;$('stop').onclick=pause;$('back').onclick=home;
 field.addEventListener('pointerdown',e=>{
   if(state!=='play'||e.button!==0)return;
