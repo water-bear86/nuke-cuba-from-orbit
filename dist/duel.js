@@ -4,16 +4,16 @@
 const DuelBase=typeof module==='undefined'?Ballgame:require('./ballgame.js');
 class Duel extends DuelBase {
   static pitchesPerRound=6;
-  constructor(seed){
+  constructor(seed,extra=false){
     super(0);
-    this.seed=seed;
+    this.seed=seed;this.limit=extra?1:Duel.pitchesPerRound;
     this.inputs=[];
     this.feet=0;
     this.opponent=Infinity;
   }
   pitch(){
     const id=this.pitches++;
-    if(id>=Duel.pitchesPerRound)throw Error('Round complete');
+    if(id>=this.limit)throw Error('Round complete');
     let seed=(this.seed+Math.imul(id+1,0x9e3779b1))>>>0;
     const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
     const gold=id===4;
@@ -21,7 +21,7 @@ class Duel extends DuelBase {
       duration:1.52-.084*id+rand()*.23,window:gold?.235:.192};
   }
   extra(){return false}
-  check(){this.over=this.pitches===Duel.pitchesPerRound}
+  check(){this.over=this.pitches===this.limit}
   take(){
     this.inputs.push(null);
     const call=super.take(false);
@@ -39,9 +39,9 @@ class Duel extends DuelBase {
     if(Math.abs(delta)>p.window)return null;
     return {...this.drive(p,delta,move),input:[ms,move]};
   }
-  static score(seed,inputs){
-    if(!Array.isArray(inputs)||inputs.length!==Duel.pitchesPerRound)throw Error('Six swings required');
-    const round=new Duel(seed);
+  static score(seed,inputs,extra=false){
+    const round=new Duel(seed,extra);
+    if(!Array.isArray(inputs)||inputs.length!==round.limit)throw Error('Wrong pitch count');
     for(const swing of inputs){
       const p=round.pitch();
       if(swing===null){round.take();continue}

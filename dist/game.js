@@ -132,7 +132,7 @@ function hud(){
   $('targetFeet').textContent=match?(match.target??'...'):3;
   if(match){
     $('runs').textContent=game.feet;
-    $('inning').textContent='P '+game.pitches+'/6';
+    $('inning').textContent=match.round>0?'OT '+match.round:'P '+game.pitches+'/6';
     $('outs').textContent=game.homers+' HR';
     $('count').textContent='FT';
     $('count').setAttribute('aria-label',game.feet+' feet');
@@ -167,7 +167,8 @@ function windup(){
   $('prompt').textContent='';
   if(match){
     hud();
-    if(pitch.id===0)banner('SIX PITCHES','Swing on green. Uncaught feet count.',1.85);
+    if(match.round>0)banner('SUDDEN DEATH','One pitch each. Keep going until someone wins.',1.56);
+    else if(pitch.id===0)banner('SIX PITCHES','Swing on green. Uncaught feet count.',1.85);
     else if(pitch.id===5)banner('LAST PITCH',game.feet+' FT',.83);
     return;
   }
@@ -963,7 +964,7 @@ function begin(){
   rack.el.hidden=true;startingPoints=career;earned=0;clearMoves();
   $('shade').hidden=true;$('cover').hidden=true;$('best').hidden=true;field.hidden=false;$('stop').hidden=false;
   main.dataset.view='play';$('prompt').textContent='';$('callout').hidden=true;
-  state='play';game=match?new Duel(match.seed):new Ballgame(selected);clock=shudder=bannerEnd=0;pitch=fly=null;sparks=[];hud();resize();windup();
+  state='play';game=match?new Duel(match.seed,match.round>0):new Ballgame(selected);clock=shudder=bannerEnd=0;pitch=fly=null;sparks=[];hud();resize();windup();
   sound.scene('live');stamp=performance.now();frame(stamp);
 }
 async function start(index){
@@ -989,7 +990,7 @@ function pause(){
   sound.scene('quiet');
   if(state!=='play')return;clearMoves();state='pause';cancelAnimationFrame(raf);
   if(match){
-    modal('PvP  /  '+game.feet+' FT','TIME OUT','<p>Six pitches. Uncaught hits count.<br>The five-minute clock keeps running.</p>','Resume',resume,'Leave round',()=>enterLobby());
+    modal('PvP  /  '+game.feet+' FT','TIME OUT','<p>Uncaught hits count. Equal scores go to sudden death.<br>Once your opponent finishes, you have five minutes to reply.</p>','Resume',resume,'Leave round',()=>enterLobby());
     return;
   }
   modal('Fudel '+game.runs+'  /  Tremp 3','TIME OUT','<p>Swing on <b>green</b>. Let wide pitches go.</p><p>Early goes left. Late goes right.<br>Four runs win.</p>','Resume',resume,'Title screen',home);

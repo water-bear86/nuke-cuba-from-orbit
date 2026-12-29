@@ -24,13 +24,29 @@ Two bats are ready to go. Career points unlock four more. Your browser remembers
 
 ## PvP
 
-Open [PvP](https://www.nukecubafromorbit.com/?pvp=1) for a daily King of the Hill contest and asynchronous 1v1 challenges. Six pitches, one wooden bat and identical pitches for both sides. Your score is the total distance of uncaught hits. Solo points and unlocks stay separate.
+Open [PvP](https://www.nukecubafromorbit.com/?pvp=1). Both players get the same six pitches and a wooden bat. Uncaught hits count in feet. If the scores match, both sides get one identical extra pitch at a time until someone wins. No extra entry, no inning limit and no split prize.
 
-- **King of the Hill** resets at midnight UTC. The highest score holds the crown. Ties favor the reigning player.
-- **Free 1v1** lets you bat first, then share a link with a friend. The link lasts 24 hours. Each player has five minutes to complete their turn. Look under **Last duel** in the same browser to see the result.
-- **SOL 1v1** uses Solana Devnet test tokens only. A compatible Wallet Standard wallet signs a login message. After a decisive result, the losing player can approve an optional 0.01 test SOL transfer directly to the winner. No escrow or automatic transfer. A draw has no payment.
+- **Free 1v1** lets you bat first and share a link with a friend for 24 hours. Return through **Last duel** in the same browser.
+- **Ranked 1v1** uses Solana Devnet test tokens. Connect a Wallet Standard wallet that supports Devnet, message signing and transaction signing. Both players approve the same transaction for 1 test SOL each. The host also pays the network fee. An ignored offer expires after five minutes without charging either player.
+- **Practice** lets you try the pitches solo. Practice and free games have no effect on the hill or solo career.
 
-The server calculates scores from submitted swing times. The client controls those timings. This is a casual game and the results are unsuitable for real-money settlement. Player names and hill results are public. Anyone with a duel link can view its result and the wallet addresses used in that duel. The server expires match records after three days. Clearing browser storage loses your player session.
+After one player posts a score in a full room, the opponent has five minutes to finish that inning or forfeit. For free invites the clock starts when the second player joins. If neither player has submitted an extra pitch, the match stays open.
+
+### King of the Hill
+
+Each ranked win pays 1.50 test SOL to the winner. The loser gets zero. Of the remaining 0.50, 70% (0.35) goes into the hill pot and 0.15 stays in the game vault before payout network fees.
+
+The first winner takes the crown. Take the lead in ranked wins over the last 60 minutes to steal it. Matching the king's win count leaves the crown in place. The king can play or go offline and cannot change the price.
+
+**Challenge king** offers a direct battle. The king can accept, decline or ignore it. Winning an accepted challenge takes the seat immediately, even from behind on wins. If the reign ends after both players commit, the match continues as an ordinary ranked duel.
+
+A takeover restarts the 60-minute clock and carries the pot forward. A successful defense keeps the original deadline. Hold the crown for the full hour and the server pays the whole pot to your wallet, even if you're offline. You keep your match winnings. A payout resets the standings and opens the seat.
+
+### Test network only
+
+The game server holds test SOL and signs payouts. It recalculates scores from browser-reported swing times, which players can manipulate. Do not use real funds. Player names and standings are public. Anyone with a match link can see the players' wallet addresses and result. Keep the same browser session to resume a match or accept a bid.
+
+Free records expire after three days without writes. Ranked results are available for 24 hours. Funded matches stay open until settled. Pending payments, aggregate totals and the latest hill award persist across deployments.
 
 ## Run locally
 
@@ -44,9 +60,13 @@ Open [localhost:8000](http://localhost:8000/).
 
 For online play, deploy `dist/` as the Vercel project root with no framework preset. Connect a private Blob store to the project, which supplies `BLOB_READ_WRITE_TOKEN` to `api/pvp.js`. Keep this variable on the server. For local multiplayer development, use `vercel dev` inside `dist/` with a separate private test store.
 
+For ranked Devnet play, generate a dedicated Ed25519 test key and set `PVP_DEVNET_KEY` to its base64 PKCS#8 DER private key in sensitive, server-only settings. Use separate keys for production and preview, and never use an existing wallet. Keep the same key while any entries or prizes are outstanding. Without this key, only free games and practice are enabled.
+
+Set a random server-only `CRON_SECRET` for production. The every-minute Vercel cron in [vercel.json](dist/vercel.json) checks the hour deadline and retries pending transactions. The server stores the signed transaction before sending it. A pending payout can take several checks to finalize.
+
 ## Tests
 
-The optional test suite uses Node.js and npm. It simulates gameplay at desktop and phone sizes, including reduced motion, scoring, catches, bat unlocks and replay.
+The optional test suite uses Node.js and npm. It simulates gameplay at desktop and phone sizes, including reduced motion, scoring, catches, bat unlocks and replay. The PvP tests use LiteSVM to exercise signed transactions, balance changes, repeat submissions, offline settlement and overtime without network funds.
 
 ```sh
 npm --prefix dist ci
