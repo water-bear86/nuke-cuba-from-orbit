@@ -35,7 +35,8 @@ module.exports=async function pvp(req,res){
   try{
     if(req.method==='GET'){
       check(process.env.CRON_SECRET&&req.headers.authorization==='Bearer '+process.env.CRON_SECRET,'Private route.',401);
-      await run({action:'tick'},'cron');
+      const hill=await run({action:'tick'},'cron');
+      console.info('Hill clock checked',hill.enabled?'Devnet':'disabled');
       return res.status(200).json({ok:true});
     }
     check(req.method==='POST','Use POST.',405);
