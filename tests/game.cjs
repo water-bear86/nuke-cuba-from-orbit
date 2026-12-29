@@ -38,7 +38,7 @@ for(const [width,height,reduced=false] of [[1280,720],[390,844],[844,390],[360,7
  win.assets=assets;win.eval(patched.replace(/\}\)\(\);\s*$/, `
 const singe=scorchedFielder;
 scorchedFielder=(...args)=>{window.sootCount++;singe(...args)};
-window.qa={advance,draw,get phase(){return phase},get state(){return state},get match(){return game},get pitch(){return pitch},get flight(){return fly},get elapsed(){return elapsed},get wait(){return waiting},forceStrike:()=>pitch.wide=false,forceBall:()=>pitch.wide=true};
+window.qa={advance,draw,get phase(){return phase},get state(){return state},get match(){return game},get pitch(){return pitch},get flight(){return fly},get elapsed(){return elapsed},get wait(){return waiting},get damage(){return strikeLevel},forceStrike:()=>pitch.wide=false,forceBall:()=>pitch.wide=true};
 })();`));
  const q=win.qa;
  const frame=(sec=0,name)=>{for(let i=0;i<Math.round(sec*200);i++)q.advance(.005);q.draw();if(screenshots&&name)fs.writeFileSync(__dirname+'/screenshots/test-'+width+name+'.jpg',canvas.toBuffer('image/jpeg',90))};
@@ -60,8 +60,34 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  for(let i=0;i<3;i++){toPitch();q.forceStrike();frame(q.pitch.duration);key('Space');frame(2)}
  frame(1.5);assert.equal(q.state,'end');assert.ok(q.match.won);assert.equal(+win.localStorage.getItem('fudel.career'),q.match.points);$('action').click();await confirmBat();assert.equal(q.match.runs,0);
  toPitch();frame(2);key("Space");frame(2);
- for(let i=0;i<9;i++){toPitch();q.forceStrike();frame(q.pitch.duration+.24)}
- frame(1.45);assert.equal(q.state,'end');assert.ok(!q.match.won);
+ for(let out=1;out<=3;out++){
+   for(let strike=1;strike<=3;strike++){
+     toPitch();q.forceStrike();frame(q.pitch.duration+q.pitch.window+.03);
+     assert.equal(q.phase,'strike');assert.equal(q.damage,strike);
+     assert.equal(q.match.strikes,strike%3);assert.equal(q.match.outs,strike===3?out:out-1);
+     frame(.29,out===1?'blast'+strike:null);frame(.45,out===1?'strike'+strike:null);
+     if(strike<3){
+       toPitch();frame(.52,out===1?'damage'+strike:null);
+       q.forceBall();frame(q.pitch.duration+q.pitch.window-.48);
+       assert.equal(q.phase,'verdict');assert.equal(q.match.strikes,strike);
+     }
+   }
+   frame(.47,out===1?'run':null);assert.equal(q.phase,'escape');
+   frame(.49,out===1?'jump':null);
+   key('KeyP');assert.equal(q.state,'pause');$('action').click();assert.equal(q.phase,'escape');
+   frame(.37,out===1?'dive':null);
+   frame(.65,out===1?'splash':null);assert.equal(q.state,'play');assert.equal(q.phase,'escape');
+   frame(.61,out===1?'swim':null);
+   frame(.37);assert.equal(q.match.outs,out);assert.equal(q.match.runs,1);
+   if(out<3){assert.equal(q.phase,'ready');assert.equal(q.damage,0)}
+ }
+ assert.equal(q.state,'end');assert.ok(!q.match.won);
+ $('play').click();await confirmBat();toPitch();frame(2);key("Space");frame(2);
+ toPitch();q.forceBall();key('Space');frame(q.pitch.duration+q.pitch.window+.22);
+ assert.equal(q.phase,'strike');assert.equal(q.damage,1);
+ for(let i=0;i<4;i++){toPitch();q.forceBall();frame(q.pitch.duration+q.pitch.window+.1)}
+ assert.equal(q.match.strikes,0);assert.equal(q.match.bases,1);assert.equal(q.phase,'verdict');
+ console.log('PASS successive hits, wide pitches, walk reset, dive, splash and third out');
  for(const [early,name,targets,bases] of [[.66,'single',2,1],[.31,'double',1,2],[.92,'caught',0,0],[0,'homer',0,4]]){
   $('play').click();await confirmBat();
   toPitch();frame(q.pitch.duration-early*q.pitch.window);key('Space');

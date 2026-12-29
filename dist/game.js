@@ -51,6 +51,8 @@ let state='home',phase='',clock=0,age=0,stamp,raf=0,waiting=false;
 let game,pitch,fly,prevOrigin=.48,pose=0,elapsed=0,swung=-5,missed=false;
 let w,h,u,ground,zx,zy,bx,ux,sy,px,view;
 let sparks=[],shudder=0,bannerEnd=0;
+let strikeLevel=0;
+const impactAt=.15,runAt=.82,jumpAt=.84,splashAt=1.70;
 
 const $label=$('callout').firstElementChild, $sub=$('callout').lastElementChild;
 const main=$('game');
@@ -135,7 +137,7 @@ function spark(x,y,n,colors){
   }
 }
 function windup(){
-  setPhase('ready');pose=0;swung=-8;waiting=false;missed=false;
+  setPhase('ready');pose=0;swung=-8;waiting=false;missed=false;strikeLevel=0;
   prevOrigin=pitch?pitch.origin:.5;pitch=game.pitch();
   $('prompt').textContent='';
   if(pitch.warm)banner('BOTTOM 9TH','Fudel trails 3–0. Four runs win.',1.48);
@@ -170,12 +172,26 @@ function swing(){
 }
 function callAtPlate(){
   const isBall=!missed&&pitch.wide;
+  // take() clears the count on a strikeout. Keep the outgoing batter's pose for the gag.
+  strikeLevel=isBall?0:game.strikes+1;
   const call=game.take(isBall);
   bank();
-  pose=call.pose;setPhase('verdict');hud();$('prompt').textContent='';
-  banner(call.title,call.why||(pitch.wide?'You chased it':missed?'Too early':'Watch the green ring'),1.1,pose===1?'#ff845e':'#80fce9');
-  if(!isBall){spark(zx,ground,19,['#ffd06e','#ff8742','#ff533c']);shudder=.087}
-  tone(isBall?390:220,isBall?630:62,.27,.08,isBall?'triangle':'sawtooth');
+  pose=call.pose;hud();$('prompt').textContent='';
+  if(isBall){
+    setPhase('verdict');banner(call.title,call.why,1.1,'#80fce9');
+    tone(390,630,.27,.08,'triangle');
+  }else{
+    setPhase('strike');swung=-8;
+    tone(260,850,impactAt,.055,'sawtooth');
+  }
+}
+function strikeImpact(){
+  const why=strikeLevel===3?'':pitch.wide?'You chased it':missed?'Too early':'Watch the green ring';
+  banner('STRIKE '+strikeLevel+(strikeLevel===3?'!':''),why,1.08,'#ff845e');
+  spark(bx-u*.04,zy,19+strikeLevel*5,['#ffe990','#ffa236','#ff533c','#442032']);
+  shudder=.11+strikeLevel*.025;
+  noise(.12,.41,5000);noise(.45,.32+strikeLevel*.07,890);
+  tone(210,46,.32,.23,'triangle');
 }
 function land(){
   const call=game.land(fly);
@@ -198,6 +214,7 @@ function land(){
   }
 }
 function advance(dt){
+  const previous=age;
   clock+=dt;age+=dt;shudder=Math.max(0,shudder-dt);
   if(clock>bannerEnd)$('callout').hidden=true;
   for(const s of sparks){s.life-=dt;s.x+=s.dx*dt;s.y+=s.dy*dt;s.dy+=u*.85*dt}
@@ -216,6 +233,23 @@ function advance(dt){
     if(elapsed>pitch.duration+pitch.window)callAtPlate();
   }else if(phase==='contact'&&age>.255){setPhase('fly');sparks=[]}
   else if(phase==='fly'&&age>=fly.hang)land();
+  else if(phase==='strike'){
+    if(previous<impactAt&&age>=impactAt)strikeImpact();
+    if(strikeLevel===3&&age>=runAt){
+      setPhase('escape');sparks=[];
+      tone(580,110,.2,.065,'triangle');
+    }else if(age>1.32)windup();
+  }else if(phase==='escape'){
+    if(age<jumpAt&&Math.floor(age*10)!==Math.floor(previous*10))noise(.07,.14,1650);
+    if(previous<jumpAt&&age>=jumpAt)tone(250,1050,.31,.065,'sine');
+    if(previous<jumpAt+.43&&age>=jumpAt+.43)tone(1020,135,.43,.06,'sine');
+    if(previous<splashAt&&age>=splashAt){
+      noise(.68,.45,4700);tone(340,61,.23,.18,'sine');
+      tone(230,630,.12,.065,'sine',.4);tone(315,825,.09,.046,'sine',.57);
+      banner('OUT TO SEA!',game.outs+' '+(game.outs===1?'out':'outs'),1.01,'#83f9ff');
+    }
+    if(age>splashAt+1.14){if(game.over)finish();else windup()}
+  }
   else if(phase==='orbit'){
     if(age>=1.15&&!fly.returned){
       fly.returned=true;shudder=.24;noise(1,.7,1400);tone(180,28,.8,.32,'triangle');
@@ -243,8 +277,68 @@ function actor(tex,frame,columns,rows,x,y,height,anchor=.5,flip=false){
   imageAt(tex,-anchor*dw,-height,dw,height,[Math.round(frame%columns*cw),Math.round(Math.floor(frame/columns)*ch),Math.floor(cw),Math.floor(ch)]);
   g.restore();
 }
+// Generate each scorch level once, including the swing and running frames.
+function smokyFudel(level,running=false){
+  const source=running?art.runners:art.fudel;
+  if(!level)return source;
+  const key=running?'smokyRunner':'smokyBatter'+level;
+  if(art[key])return art[key];
+  const c=document.createElement('canvas');
+  c.width=source.width;c.height=source.height;
+  const ctx=c.getContext('2d');
+  ctx.drawImage(source,0,0);
+  const frame=ctx.getImageData(0,0,c.width,c.height),p=frame.data;
+  const sw=c.width/(running?4:2),sh=c.height/(running?1:2);
+  const base=[0,.17,.59,.89][level];
+  for(let i=0;i<p.length;i+=4){
+    if(!p[i+3])continue;
+    const x=(i/4%sw)/sw,y=(Math.floor(i/4/c.width)%sh)/sh;
+    const tile=(Math.floor(x*35)*13+Math.floor(y*36)*7)%17;
+    const blotch=Math.sin(x*21+y*14)+Math.cos(y*34-x*7)+tile*.055;
+    const amount=Math.min(.97,base+(blotch>1.38?.51:blotch>.9?.22:0));
+    const ash=(p[i]*.45+p[i+1]*.45+p[i+2]*.1)*.18+(tile<3?0:9);
+    if(y<.36&&p[i]>212&&p[i+1]>206&&p[i+2]>205)continue;
+    p[i]=mix(p[i],ash,amount);p[i+1]=mix(p[i+1],ash*.9,amount);p[i+2]=mix(p[i+2],ash*1.15,amount);
+  }
+  ctx.putImageData(frame,0,0);
+  if(level>=2){
+    const eyes=running?[[60,63,110],[59,62,110],[57,63,108],[58,63,110]]:
+      [[145,93,222],[122,93,196],[188,93,264],[108,93,184]];
+    for(const [i,[left,y,right]] of eyes.entries()){
+      const col=running?i:i%2,row=running?0:Math.floor(i/2);
+      const r=(running?12:19)+(level-2)*(running?5:9);
+      for(const x of [left,right]){
+        for(const [radius,color] of [[r+4,'#100d19'],[r,'#fffce6'],[r*.36,'#170e1c']]){
+          ctx.fillStyle=color;ctx.beginPath();
+          ctx.arc(col*sw+x-(radius<r?r*.42:0),row*sh+y,radius,0,TAU);ctx.fill();
+        }
+      }
+    }
+  }
+  return art[key]=c;
+}
+function smolder(x,y,size,level){
+  if(!level)return;
+  g.save();g.translate(x,y);g.scale(size/80,size/80);
+  for(let i=0;i<5;i++){
+    const t=reduce?i*.2:(clock*1.34+i*.2)%1;
+    const dx=4*Math.sin(t*7)+t*7,dy=-t*(12+level*6);
+    g.globalAlpha=(1-t)*(.53+.14*level);
+    puff(dx,dy,1+t*3+level*.55,'#30223c');puff(dx-1,dy-1,1+t*3,'#a398a5');
+  }
+  g.globalAlpha=1;
+  if(level>=2){
+    const flicker=reduce?0:Math.floor(clock*16)%3;
+    puff(0,-1,3,'#fa341b');puff(1,-3-flicker,2,'#ff7919');puff(0,-2,2,'#fff079');
+    if(level===3){puff(-5,-2,2,'#ff6a17');puff(-6,-3-flicker,1,'#ffef4e')}
+  }
+  g.restore();
+}
 function batter(){
   const t=clock-swung,move=stance(),bunt=move==='bunt';
+  const hit=phase==='strike'?age-impactAt:-1;
+  const damage=phase==='strike'?strikeLevel-(hit<0?1:0):game.strikes;
+  const jolt=reduce||hit<0?0:Math.sin(Math.PI*clamp(hit/.37,0,1));
   const f=bunt||t<.12?2:t<.41?3:t<.485?1:phase==='pitch'&&!missed&&elapsed>=pitch.duration*.49?1:0;
   const height=u*.362;
   const idle=f===0&&!reduce?Math.sin(clock*6)*u*.002:0;
@@ -253,9 +347,11 @@ function batter(){
     g.save();g.translate(bx,zy);g.rotate(-5*t);g.strokeStyle='#fff8a5b0';g.lineWidth=.013*u;g.beginPath();g.arc(0,0,.17*u,Math.PI,Math.PI*1.58);g.stroke();g.restore();
   }
   const anchor=[.53,.5,.567,.444][f],offset=(f>1?.004:.011)*u;
-  g.save();g.translate(bx,ground);
+  g.save();g.translate(bx+jolt*u*.055,ground-jolt*u*.065);
+  g.rotate(jolt*.24);
   if(move==='left'||move==='right')g.rotate(move==='left'?-.085:.085);
-  actor(art.fudel,f,2,2,0,offset,height+idle,anchor);
+  actor(smokyFudel(damage),f,2,2,0,offset,height+idle,anchor);
+  smolder(([.405,.365,.514,.341][f]-anchor)*height,offset-height*.96,height,damage);
   if(selected){
     // Barrel tip and top hand on each of Fudel's four swing frames.
     const [x,y,hx,hy]=[[348,42,333,166],[265,43,325,128],[30,240,181,234],[450,175,324,126]][f];
@@ -323,17 +419,27 @@ function bomb(x,y,r,angle,tail=true){
   }
   imageAt(art.rockets,-r*.248,-r*.50,r*.496,r,pitch.gold?[776,13,330,681]:[151,13,330,681]);g.restore();
 }
-function plate(){
-  const fullW=Math.max(w,h*1.06);
-  imageAt(art.park,(w-fullW)/2,0,fullW,h);
-  satellite();
+function homePlate(){
   g.fillStyle='#fff6d7';g.beginPath();
   for(const [x,y] of [[-.05,-.006],[.05,-.006],[.04,.008],[0,.017],[-.04,.008]])g.lineTo(zx+x*u,ground+y*u);
   g.fill();
   umpire(ux,ground-.009*u,u*.235,pose);
+}
+function plate(){
+  const fullW=Math.max(w,h*1.06);
+  imageAt(art.park,(w-fullW)/2,0,fullW,h);
+  satellite();
+  homePlate();
   if(phase==='pitch'||phase==='ready')target();
   batter();
   if(phase==='pitch'||phase==='ready')plateMarks();
+  if(phase==='strike'){
+    const hit=age-impactAt,tx=bx-u*.036;
+    if(hit<0){
+      const p=down(1+pitch.window/pitch.duration),t=age/impactAt;
+      bomb(mix(p.x,tx,t),mix(p.y,zy,t)-Math.sin(Math.PI*t)*u*.046,u*.111,-Math.PI*.5*t);
+    }else fireball(tx,zy+u*.075,u*(1.17+strikeLevel*.19),hit);
+  }
   if(phase==='pitch'){
     const t=elapsed/pitch.duration,p=down(t),q=down(t+.002);
     bomb(p.x,p.y,u*.111,Math.atan2(-(q.x-p.x),q.y-p.y));
@@ -343,6 +449,109 @@ function plate(){
     const dx=fly.aimed?fly.dir*.31:fly.bunt?fly.dir*.095:-.31;
     bomb(zx+u*dx*t,zy-u*(fly.bunt?.09:.5)*t,u*(.111-.055*t),dx>0?-2.57:2.57,!fly.bunt);
   }
+}
+// The skyline ends on row 694 of park.webp. Track the runner and reveal the
+// stretch of water behind the wall as the camera gets closer to it.
+function bay(pan,zoom,wall){
+  const horizon=h*mix(694/941,.47,zoom);
+  const width=Math.max(w,h*1.06)*(1+.5*zoom),left=(w-width)/2+pan;
+  const skyHeight=h*(694/941)*(1+zoom*.12);
+  imageAt(art.park,left,horizon-skyHeight,width,skyHeight+1,[0,0,1672,694]);
+  imageAt(art.park,left,horizon,width,wall-horizon+2,[0,694,1672,36]);
+  const water=g.createLinearGradient(0,horizon,0,wall);
+  water.addColorStop(0,'#351b7b00');water.addColorStop(.26,'#292081d9');
+  water.addColorStop(.7,'#174ea5');water.addColorStop(1,'#1386b8');
+  g.save();g.globalAlpha=zoom;g.fillStyle=water;g.fillRect(0,horizon,w,wall-horizon+1);
+  const colors=['#162970','#6fdfff','#958cff','#1f3685','#f39abd'];
+  for(let i=0;i<195;i++){
+    const depth=(i*73%197)/197;
+    const move=reduce?0:Math.sin(clock*3+i)*.007;
+    const x=(i*129%199/199+pan/w*.45+move)%1;
+    const y=mix(horizon,wall,depth);
+    g.fillStyle=colors[i%colors.length];
+    g.fillRect(Math.floor(x*w),Math.floor(y),Math.ceil((.003+.002*(i%9)+depth*.017)*u),Math.ceil(u*.0025));
+  }
+  g.restore();
+  imageAt(art.park,left,wall,width,h*.24,[0,730,1672,211]);
+  g.save();g.translate(pan,wall-h*730/941);
+  homePlate();
+  const fall=clamp(age/.39,0,1);
+  g.translate(bx+u*(.05+.08*fall),ground-u*(.21*(1-fall*fall)+.016));
+  g.rotate(1.57*fall);g.imageSmoothingEnabled=false;
+  imageAt(rack.art[selected],-u*.029,-u*.103,u*.058,u*.206);
+  g.restore();
+  g.save();g.translate(pan,-zoom*h*.44);satellite();g.restore();
+}
+function splash(x,y,t){
+  const spread=clamp(t/1.18,0,1);
+  g.save();g.translate(x,y);g.scale(u/200,u/200);
+  for(let i=0;i<3;i++){
+    const r=7+(reduce?.5:spread)*27-i*4;
+    if(r<2)continue;
+    g.globalAlpha=1-spread*.85;g.strokeStyle=i===1?'#90edff':'#fcffff';g.lineWidth=.68;
+    g.beginPath();g.ellipse(0,0,r,r*.22,0,0,TAU);g.stroke();
+  }
+  g.globalAlpha=1;
+  if(t<.75){
+    const k=reduce?.4:t/.75;
+    g.globalAlpha=1-(t/.75)**3;
+    // A crown of spray joins the surface to the falling droplets.
+    const lift=Math.max(0,1-((k-.3)/.3)**2);
+    for(const side of [-1,1]){
+      for(let j=0;j<lift*20;j++){
+        const x=side*Math.round(4+j*j*.034),r=Math.round(7-j*.27);
+        g.fillStyle='#27baf3';g.fillRect(x-r,-j,r*2,1);
+        g.fillStyle='#b9fcff';g.fillRect(x-r+1,-j,r,1);
+      }
+    }
+    for(let i=0;i<26;i++){
+      const a=(i%2?-1:1)*(6+i%13*3.25),b=11+(i*7%17);
+      const dx=a*k*1.45,dy=-b*4*k*(1-k);
+      const r=(i%4===0?1.35:3.2)*(1-k*.85);
+      puff(dx,dy,r+1,'#198bd3');puff(dx,dy-1,r,'#68e9ff');puff(dx,dy-2,r*.68,'#fff');
+      puff(dx*.78,-1,r,'#d7ffff');
+    }
+  }
+  g.restore();
+}
+function escapeToBay(){
+  const run=clamp(age/jumpAt,0,1),jump=clamp((age-jumpAt)/(splashAt-jumpAt),0,1);
+  const wet=age-splashAt;
+  const zoom=reduce?1:ease(clamp((age-.18)/1.33,0,1));
+  const wall=h*mix(730/941,.817,zoom),waterline=h*.684;
+  bay(Math.min(w*.215,w-ux-u*.1)*zoom,zoom,wall);
+  const size=u*mix(.346,.228,run);
+  const x=bx-w*(.13*run+.068*jump);
+  const step=reduce?0:Math.abs(Math.sin(run*Math.PI*7));
+  const feet=mix(ground,wall+h*.092,run);
+  if(run<1){
+    shadow(x,feet,size*.3,size*.046);
+    if(!reduce)for(let i=0;i<4;i++){
+      const k=(run*5+i*.25)%1;
+      shadow(x+size*(.2+k*.46),feet-k*size*.13,size*.065*(1-k),size*.037*(1-k),'#ffd7a6ab');
+    }
+  }
+  const peak=reduce?Math.max(.19*u,.14*h):.335*u;
+  const cy=mix(feet-size*.5,waterline-size*(reduce?.5:.39),jump)-peak*4*jump*(1-jump)
+    -size*.063*step+u*clamp(wet/.17,0,1)*.32;
+  if(wet<.17){
+    const frame=jump>0?(jump<.27?0:3):Math.floor(run*14)%4;
+    g.save();
+    if(wet>=0){g.beginPath();g.rect(0,0,w,waterline);g.clip()}
+    g.translate(x,cy);
+    if(!reduce)g.rotate(-1.83*ease(clamp((jump-.21)/.77,0,1)));
+    actor(smokyFudel(3,true),frame,4,1,0,size*.5,size,.5);
+    smolder(-size*.086,-size*.47,size,3);
+    g.restore();
+  }else if(wet>.44){
+    // He surfaces freshly rinsed, cigar and all.
+    const rise=ease(clamp((wet-.44)/.21,0,1));
+    const bob=reduce?0:Math.sin(wet*14)*u*.008;
+    g.save();g.beginPath();g.rect(0,0,w,waterline);g.clip();
+    actor(art.runners,1,4,1,x,waterline+size*(1-.42*rise)+bob,size,.41);
+    g.restore();
+  }
+  if(wet>=0)splash(x,waterline,wet);
 }
 function mapPoint(x,y){return [view.x+view.w*x,view.y+view.h*y]}
 function runners(t){
@@ -563,6 +772,7 @@ function draw(){
   g.save();g.fillStyle='#070534';g.fillRect(0,0,w,h);
   if(!reduce&&shudder>0)g.translate(rand(-1,1)*shudder*u*.036,rand(-1,1)*shudder*u*.036);
   if(phase==='orbit')orbit();
+  else if(phase==='escape')escapeToBay();
   else if(phase==='fly'||phase==='result')outfield();else plate();
   for(const p of sparks){
     const r=Math.max(1,p.r*Math.min(1,p.life*6));
