@@ -1,14 +1,15 @@
 'use strict';
 const {randomBytes,createHash}=require('node:crypto');
-const {treasury,rpc:devnet,check}=require('./transfers.cjs');
+const {treasury,rpc:mainnet,check}=require('./transfers.cjs');
 const {league}=require('./crown.cjs');
 const {name,score,start,submit,summary,forfeit,TURN,DAY}=require('./rounds.cjs');
 const tag=value=>createHash('sha256').update(value).digest('hex');
-function handler(store,rpc=devnet,clock=Date.now,key=process.env.PVP_DEVNET_KEY){
-  const ranked=league(store,treasury(rpc,key),clock);
+function handler(store,rpc=mainnet,clock=Date.now,key,house){
+  const ranked=league(store,treasury(rpc,key,house),clock);
   return async function run(body,id){
     const {action,room:code,mode}=body;
     const now=clock(),day=Math.floor(now/DAY),practiceSeed=parseInt(tag('practice-'+day).slice(0,8),16);
+    if(action==='sync')return {time:now};
     if(action==='lobby')return {...await ranked({action:'board'},id),nonce:id};
     if(action==='tick')return ranked(body,id);
     if(mode==='sol')return ranked(body,id);

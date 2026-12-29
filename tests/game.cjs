@@ -228,6 +228,9 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  const tick=()=>new Promise(r=>setImmediate(r));
  $('versus').click();await tick();
  assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/KING OF THE HILL/);
+ assert.match($('hillCard').textContent,/SOLANA MAINNET/);
+ assert($('hillCard').textContent.includes('0.44 pot · 0.06 house (3%)'));
+ assert.doesNotMatch($('hillCard').textContent,/Play 1 SOL|DEVNET/);
  const clickPvP=async label=>{
    const button=Array.from($('actions').querySelectorAll('button')).find(x=>x.textContent===label);
    assert(button,label+' not available: '+$('hillCard').textContent);
@@ -266,6 +269,45 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  assert.equal((await run({action:'status',room},'B')).winner,0);
  assert.equal(win.localStorage.getItem('fudel.career'),banked);
  console.log('PASS free 1v1 invite, rejoin, automatic extra pitches, decisive win');
+ // Play a ranked inning with a simulated server clock and no wallet or network.
+ const {start,summary,playPitch}=require(dir+'rounds.cjs');
+ const duel={id:'2'.repeat(24),mode:'sol',phase:'play',round:0,
+  players:[{id:'A',wallet:'AA',name:'ALEX'},{id:'B',wallet:'BB',name:'BILL'}]};
+ start(duel,later.now);
+ const status=()=>({...summary(duel,'A',later.now),phase:duel.winner==null?'play':'final',
+  paid:'test',streak:1,crowned:'ALEX'});
+ const act=(i,b)=>playPitch(duel,i,b,later.now,later.now);
+ Object.defineProperty(win.performance,'now',{value:()=>later.now});
+ const other=async()=>{
+  for(let index=0;index<6;index++){
+   act(1,{action:'pitch',index,round:0});
+   later.now+=4500;
+   act(1,{action:'swing',index,round:0,pitchId:duel.players[1].pitch.id,move:null});
+  }
+ };
+ await other();
+ win.fetch=async(url,{body})=>{
+   const b=JSON.parse(body);
+   if(b.action==='lobby')return {ok:true,json:async()=>({...await run(b,'A'),enabled:true,own:[{id:duel.id}]})};
+   if(b.action==='sync')return {ok:true,json:async()=>({time:later.now})};
+   if(b.action==='status')return {ok:true,json:async()=>status()};
+   assert(['pitch','swing'].includes(b.action));assert(!('ms' in b||'inputs' in b));
+   assert.equal(b.network,'solana:mainnet');act(0,b);
+   return {ok:true,json:async()=>({...status(),call:duel.players[0].last})};
+ };
+ await clickPvP('Hill');await clickPvP('Your match');await clickPvP('Play round');
+ for(let j=0;j<6;j++){
+   await tick();const scheduled=duel.players[0].pitch;assert(scheduled,'missing pitch '+j);
+   later.now=scheduled.start;frame(.01);assert.equal(q.phase,'pitch');
+   later.now+=Math.round(scheduled.ball.duration*1000);
+   frame(.01);key('Space');await tick();assert.equal(q.phase,'contact');
+   frame(3.3);
+ }
+ await tick();
+ assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/YOU WIN/);
+ assert.match($('hillCard').textContent,/1 in a row for ALEX/);
+ assert.equal(duel.winner,0);assert.equal(duel.players[0].score.feet,2850);
+ console.log('PASS ranked server pitch sequence, one live swing per pitch, result and streak');
  $('leaveHill').click();assert.equal(q.state,'home');
  $('play').click();await confirmBat(0);assert.equal($('rival').textContent,'Tremp');assert(q.match instanceof G);
  console.log('PASS practice, six hits and misses, career isolation, return to solo');

@@ -8,7 +8,7 @@ const {getTransactionDecoder,getTransactionEncoder}=load('@solana/transactions')
 const {getCompiledTransactionMessageDecoder}=load('@solana/transaction-messages');
 const {handler}=require('../dist/showdown.cjs');
 const {BOOK,HOUR,empty,reconcile,settle}=require('../dist/crown.cjs');
-const {ENTRY,PRIZE,POT,HOUSE,GENESIS}=require('../dist/transfers.cjs');
+const {ENTRY,PRIZE,POT,HOUSE,GENESIS,treasury}=require('../dist/transfers.cjs');
 const Duel=require('../dist/duel.js');
 const accounts=new Map(),vm=new LiteSVM(),records=new Map();
 function account(id){
@@ -30,6 +30,8 @@ const store={
 const rpc=async(method,params)=>{
  if(method==='getGenesisHash')return network;
  if(method==='getBlockHeight')return 21;
+ if(method==='getMinimumBalanceForRentExemption')return 890880;
+ if(method==='getBalance')return {value:Number(vm.getBalance(params[0])||0)};
  if(method==='getLatestBlockhash')return {value:{blockhash:vm.latestBlockhash(),lastValidBlockHeight:180}};
  if(method==='getSignatureStatuses'){
    const receipt=vm.getTransaction(params[0][0]);
@@ -53,7 +55,7 @@ const tick=()=>call('cron','tick');
 const book=()=>records.get(BOOK);
 function login(id,as=id){
  const {wallet,key}=account(as);
- const msg=Buffer.from('nukecubafromorbit.com\nSign in for Devnet PvP. No transfer.\n'+id+'\n'+now);
+ const msg=Buffer.from('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+id+'\n'+now);
  return {wallet,time:now,signature:sign(null,msg,key).toString('base64')};
 }
 function swings(round,n){
@@ -92,34 +94,73 @@ async function fund(a,b,bid){
  assert.equal(balance('Vault'),before+ENTRY*2);
  return play;
 }
+async function atBat(id,room,round,hits){
+ const mode='sol';
+ const length=round?1:6;
+ let view;
+ for(let index=0;index<length;index++){
+   const turn={mode,room,round,index};
+   view=await call(id,'pitch',turn);
+   assert.equal(view.seed,undefined);
+   const {id:pitchId,start,ball}=view.turn.pitch;
+   const body={...turn,pitchId,move:index<hits?'':null};
+   if(index===0){
+     assert.equal((await call(id,'pitch',turn)).turn.pitch.id,pitchId);
+     await assert.rejects(call(id,'swing',body),/Wait/);
+     await assert.rejects(call(id,'swing',{...body,ms:50}),/Live swings/);
+     await assert.rejects(call(id,'swing',{...body,pitchId:'stale'}),/Wrong pitch/);
+   }
+   now=start+Math.round(ball.duration*1000);
+   view=await call(id,'swing',body);
+   assert.equal(view.call.id,pitchId);
+   const replay=await call(id,'swing',body);
+   assert.deepEqual(view.players,replay.players);
+   if(index+1<length)assert.equal(view.turn.index,index+1);
+ }
+ return view;
+}
 async function duel(a,b,winner,bid){
  const v=await fund(a,b,bid),arg={room:v.id,mode:'sol'};
  now+=41000;
  const prior=balance(winner);
- await call(a,'submit',{...arg,inputs:swings(v,Number(winner===a))});
- await call(b,'submit',{...arg,inputs:swings(v,Number(winner===b))});
+ await assert.rejects(call(a,'submit',{...arg,inputs:swings(v,6)}),/require live/);
+ await atBat(a,v.id,0,Number(winner===a));
+ await atBat(b,v.id,0,Number(winner===b));
  const done=await call(a,'status',arg);
  assert.equal(done.winner,winner===a?0:1);
  assert(done.paid);
  assert.equal(balance(winner),prior+PRIZE);
- const count=txCount;await call(a,'submit',{...arg,inputs:[]});
+ const count=txCount;await call(a,'status',arg);
  assert.equal(txCount,count);
  return v;
 }
 (async()=>{
- const rolling=empty();
- const scoreWin=(name,t)=>settle(rolling,{phase:'play',winner:0,id:'game'+t,ended:t*60000,
-   players:[{name,wallet:name,id:'owner'+name}]});
- scoreWin('Ace',1);scoreWin('Blue',10);scoreWin('Blue',20);
- scoreWin('Ace',30);scoreWin('Ace',40);scoreWin('Blue',50);
- assert.equal(rolling.king.name,'Ace');
- reconcile(rolling,75*60000);
- assert.equal(rolling.king.name,'Blue');assert.equal(rolling.king.since,61*60000);
- assert.equal(rolling.king.owner,'ownerBlue');assert.equal(rolling.pot,POT*6);
- reconcile(rolling,165*60000);assert.equal(rolling.king,null);
- assert.equal(rolling.last.name,'Blue');assert.equal(rolling.last.at,160*60000);
- assert.equal(Object.keys(rolling.jobs).length,7);
- console.log('PASS rolling lead changes while players are offline, exact hold time and one pot');
+ assert.equal(PRIZE,1500000000);assert.equal(POT,440000000);assert.equal(HOUSE,60000000);
+ assert.equal(HOUSE*100,ENTRY*2*3);
+ const closed=handler(store,rpc,()=>now,null);
+ assert.equal((await closed({action:'lobby'},'A')).enabled,false);
+ await assert.rejects(closed({action:'create',mode:'sol'},'A'),/closed/);
+ const lobby=await board();
+ assert.equal(lobby.network,'solana:mainnet');
+ assert.deepEqual(lobby.terms,{entry:ENTRY,prize:PRIZE,pot:POT,house:HOUSE});
+ await assert.rejects(call('Xx','create',{mode:'sol',network:'solana:devnet'}),/Mainnet only/);
+ assert.equal(GENESIS,'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d');
+ const race=empty();
+ const record=(name,loser,t,bid)=>settle(race,{phase:'play',winner:0,id:'game'+race.total,ended:t*60000,bid,
+   players:[name,loser].map(n=>({name:n,wallet:n,id:'owner'+n}))});
+ record('Ace','Vic',1);record('Ace','Vic',2);record('Ace','Vic',3);
+ record('Blue','Pip',4);record('Blue','Pip',5);
+ const former=race.king.id;record('Cat','Ace',6,former);
+ assert.equal(race.king.name,'Blue');assert.equal(race.king.since,360000);
+ assert.equal(race.streaks.Ace,undefined);assert.equal(race.streaks.Cat.streak,1);
+ record('Ace','Cat',7);record('Ace','Cat',8);
+ assert.equal(race.streaks.Ace.streak,2);assert.equal(race.king.name,'Blue');
+ record('Ace','Cat',8);assert.equal(race.king.name,'Ace');
+ record('Ace','Cat',9);assert.equal(race.king.ends,68*60000);
+ reconcile(race,67*60000);assert.equal(race.streaks.Ace.streak,4);
+ reconcile(race,68*60000);assert.equal(race.king,null);assert.deepEqual(race.streaks,{});
+ assert.equal(race.last.amount,10*POT);assert.equal(race.last.name,'Ace');
+ console.log('PASS Mainnet only, 3% fee, streak reset, third-party succession, equal records, payout and rollover');
  const host='Ace',guest='Junior';
  const match=await call(host,'create',{mode:'free'}),room=match.id;
  await assert.rejects(call(guest,'join',{room}),/Waiting/);
@@ -153,7 +194,7 @@ async function duel(a,b,winner,bid){
  await assert.rejects(call(host,'create',{mode:'sol',login:login(host),price:500}),/fixed/);
  const open=await call(host,'create',{mode:'sol',login:login(host)});
  await assert.rejects(call(guest,'join',{room:open.id,mode:'sol',login:login(guest,host)}),/different wallet/);
- network='not-devnet';
+ network='EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
  await assert.rejects(call(guest,'join',{room:open.id,mode:'sol',login:login(guest)}),/identity/);
  network=GENESIS;
  await duel(host,guest,host,open);
@@ -167,43 +208,56 @@ async function duel(a,b,winner,bid){
  await duel(guest,'Other',guest);
  assert.equal((await board()).king.ends,original.king.ends);
  await duel(guest,'Other',guest);
- let h=await board();assert.equal(h.king.name,'JUNIOR');assert.equal(h.king.wins,2);
+ let h=await board();assert.equal(h.king.name,'JUNIOR');assert.equal(h.king.streak,2);
  assert.equal(h.pot,3*POT);
  const accepted=await call('Batter','bid',{mode:'sol',login:login('Batter'),reign:h.king.id});
  await duel('Batter',guest,'Batter',accepted);
- h=await board();assert.equal(h.king.name,'BATTER');assert.equal(h.king.ends,now+HOUR);
+ h=await board();assert.equal(h.king.name,'ACE');assert.equal(h.king.ends,now+HOUR);
+ assert.equal(h.leaders.some(x=>x.name==='JUNIOR'),false);
  const defense=await call('Other','bid',{mode:'sol',login:login('Other'),reign:h.king.id});
- await duel('Other','Batter','Batter',defense);
+ await duel('Other',host,host,defense);
  assert.equal((await board()).king.ends,h.king.ends);
  assert.equal((await board()).pot,5*POT);
- console.log('PASS atomic deposits, fixed share, win-count takeover, ignored bids, king-only acceptance and defense');
- const prior=balance('Batter');now=h.king.ends-1;await tick();assert.equal(balance('Batter'),prior);
+ console.log('PASS atomic deposits, fixed share, streak takeover, ignored bids, king-only acceptance and defense');
+ const prior=balance(host);now=h.king.ends-1;await tick();assert.equal(balance(host),prior);
  now+=1;offline=true;await tick();assert.equal(book().king,null);
- assert.equal(book().pot,0);assert.equal(balance('Batter'),prior);offline=false;
+ assert.equal(book().pot,0);assert.equal(balance(host),prior);offline=false;
  await tick();await tick();await tick();
- assert.equal(balance('Batter'),prior+5*POT);
+ assert.equal(balance(host),prior+5*POT);
  assert.equal(book().house,5*HOUSE);
  assert.equal(balance('Vault'),5*HOUSE-6*5000);
  assert((await board()).last.paid);assert.equal((await board()).leaders.length,0);
  console.log('PASS automatic offline jackpot, retry after outage, no duplicate transfers and exact balances including fees');
  const overtime=await fund('Jade','Velvet');
  now+=35000;
- const arg={mode:'sol',room:overtime.id,inputs:swings(overtime,1)};
- await call('Jade','submit',arg);
- const extra=await call('Velvet','submit',arg);
+ const arg={mode:'sol',room:overtime.id};
+ await atBat('Jade',overtime.id,0,1);
+ const extra=await atBat('Velvet',overtime.id,0,1);
  assert.equal(extra.round,1);assert.equal(book().pot,0);
- now+=5500;await call('Jade','submit',{...arg,round:1,inputs:[null]});
- await call('Velvet','submit',{...arg,round:1,inputs:swings(extra,1)});
+ now+=5500;await atBat('Jade',overtime.id,1,0);
+ await atBat('Velvet',overtime.id,1,1);
  assert.equal((await board()).king.name,'VELVET');assert.equal(book().pot,POT);
  assert.equal((await call('Velvet','status',arg)).winner,1);
  console.log('PASS funded sudden death, one buy-in and one payout');
  const delayed=await fund('Jack','Rose'),submission={mode:'sol',room:delayed.id,inputs:Array(6).fill(null)};
- now+=28000;await call('Jack','submit',submission);await call('Rose','submit',submission);
- now+=20000;await call('Rose','submit',{...submission,round:1,inputs:[null]});
+ now+=28000;await atBat('Jack',delayed.id,0,0);await atBat('Rose',delayed.id,0,0);
+ now+=20000;await atBat('Rose',delayed.id,1,0);
  now+=299999;assert.equal((await call('Jack','status',submission)).winner,undefined);
  now++;await tick();const ended=await call('Jack','status',submission);
  assert(ended.forfeit);assert.equal(ended.winner,1);
- assert.equal((await call('Jack','submit',{...submission,round:1,inputs:[null]})).winner,1);
+ assert.equal((await call('Jack','swing',{...submission,round:1,index:0})).winner,1);
  assert.equal((await board()).pot,POT*2);
  console.log('PASS no early timeout, missing player forfeits and late replies cannot change winner');
+ const feeWallet=account('House').wallet;
+ const bank=treasury(rpc,vault,feeWallet);
+ const due={...empty(),pot:balance('Vault')};
+ await assert.rejects(bank.ready(due),/reserve/);
+ await bank.ready(empty());
+ const priorFee=balance('House'),priorPrize=balance('Ace');
+ vm.airdrop(bank.vault,2000000000n);
+ const payment=await bank.withdrawal({to:account('Ace').wallet,amount:PRIZE,kind:'duel',id:'fee-test'});
+ await bank.advance(payment);assert.equal(await bank.advance(payment),'paid');
+ assert.equal(balance('House')-priorFee,HOUSE);assert.equal(balance('Ace')-priorPrize,PRIZE);
+ assert.equal(await bank.advance({...payment,sig:bs58.encode(Buffer.alloc(64,7)),hash:{lastValidBlockHeight:0}}),'review');
+ console.log('PASS separate 3% house payment, retained reserves and ambiguous payout protection');
 })().catch(e=>{console.error(e);process.exitCode=1});

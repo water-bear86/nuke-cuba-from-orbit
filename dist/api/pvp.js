@@ -1,6 +1,7 @@
 'use strict';
 const {get,put,BlobPreconditionFailedError}=require('@vercel/blob');
 const {handler,tag,check}=require('../showdown.cjs');
+const {BOOK}=require('../crown.cjs');
 const prefix=process.env.VERCEL_ENV==='production'?'pvp/v2/':'pvp/preview-v2/';
 const filename=key=>prefix+key+'.json';
 async function load(key){
@@ -9,9 +10,10 @@ async function load(key){
   return {data:await new Response(result.stream).json(),etag:result.blob.etag};
 }
 const write=(key,data,etag)=>put(filename(key),JSON.stringify(data),{
-  access:'private',contentType:'application/json',addRandomSuffix:false,...(key==='crown-v2'?{}:{ttlDays:3}),
+  access:'private',contentType:'application/json',addRandomSuffix:false,...(key===BOOK?{}:{ttlDays:3}),
   ...(etag?{allowOverwrite:true,ifMatch:etag}:{allowOverwrite:false})
 });
+const production=process.env.VERCEL_ENV==='production';
 const run=handler({
   create:write,
   async read(key){return (await load(key)).data},
@@ -19,7 +21,7 @@ const run=handler({
     for(let attempt=0;attempt<5;attempt++){
       const {data,etag}=await load(key);
       // Polls should not contend with shots or payments just to update the clock.
-      const snapshot=v=>JSON.stringify(v&&key==='crown-v2'?{...v,at:0}:v);
+      const snapshot=v=>JSON.stringify(v&&key===BOOK?{...v,at:0}:v);
       const before=snapshot(data),updated=await fn(data);
       if(snapshot(updated)===before)return updated;
       try{await write(key,updated,etag);return updated}
@@ -29,14 +31,14 @@ const run=handler({
     }
     check(false,'Someone else just finished. Retry.',409);
   }
-});
+},undefined,Date.now,production?process.env.PVP_MAINNET_KEY:undefined,production?process.env.PVP_HOUSE_ADDRESS:undefined);
 module.exports=async function pvp(req,res){
   res.setHeader('Cache-Control','private, no-store');
   try{
     if(req.method==='GET'){
       check(process.env.CRON_SECRET&&req.headers.authorization==='Bearer '+process.env.CRON_SECRET,'Private route.',401);
       const hill=await run({action:'tick'},'cron');
-      console.info('Hill clock checked',hill.enabled?'Devnet':'disabled');
+      console.info('Hill clock checked',hill.enabled?'Mainnet':'entries closed');
       return res.status(200).json({ok:true});
     }
     check(req.method==='POST','Use POST.',405);

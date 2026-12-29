@@ -1,18 +1,14 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
-const {PRIZE,POT,HOUSE,check,prove}=require('./transfers.cjs');
-const {name,start,submit,forfeit,summary,TURN,DAY}=require('./rounds.cjs');
-const HOUR=3600000,BOOK='crown-v2',uid=()=>randomBytes(12).toString('hex');
+const {ENTRY,PRIZE,POT,HOUSE,check,prove}=require('./transfers.cjs');
+const {name,start,playPitch,forfeit,summary,TURN,DAY}=require('./rounds.cjs');
+const HOUR=3600000,BOOK='crown-mainnet-v3',uid=()=>randomBytes(12).toString('hex');
 function empty(){
-  return {at:0,pot:0,house:0,king:null,wins:[],rooms:{},jobs:{},events:[],total:0};
+  return {at:0,pot:0,house:0,king:null,streaks:{},rooms:{},jobs:{},events:[],total:0};
 }
 function leaders(book){
-  const count=new Map();
-  for(const {name,wallet,owner,at} of book.wins){
-    const wins=(count.get(wallet)?.wins||0)+1;
-    count.set(wallet,{wallet,name,owner,wins,at});
-  }
-  return [...count.values()].sort((a,b)=>b.wins-a.wins||a.at-b.at);
+  // The settlement order breaks equal lengths, including same-millisecond results.
+  return Object.values(book.streaks).sort((a,b)=>b.streak-a.streak||a.achieved-b.achieved);
 }
 function queue(book,id,kind,to,amount,now){
   check(!book.jobs[id]&&Number.isSafeInteger(amount)&&amount>0,'Invalid payout.',409);
@@ -32,31 +28,13 @@ function crown(book,w,at){
 }
 function tick(book,now){
   book.at=Math.max(book.at,now);
-  // Process every expiry at its own time. A late cron must not award an
-  // uninterrupted hour to a player who lost the lead in the meantime.
-  while(book.king){
-    const king=book.king;
-    const expires=book.wins.length?book.wins[0].at+HOUR:Infinity;
-    if(Math.min(expires,king.ends)>now)break;
-    if(king.ends<=expires){
-      const job='pot-'+king.id;
-      queue(book,job,'crown',king.wallet,book.pot,king.ends);
-      notify(book,{at:king.ends,kind:'crown',name:king.name,amount:book.pot,job});
-      book.last={name:king.name,amount:book.pot,job,at:king.ends};
-      book.pot=0;book.king=null;book.wins=[];cancelBids(book);
-      break;
-    }
-    const prior=leaders(book);
-    book.wins=book.wins.filter(w=>w.at+HOUR>expires);
-    const after=leaders(book),leader=after[0];
-    if(!leader||leader.wallet===king.wallet)continue;
-    const count=(list,wallet)=>list.find(w=>w.wallet===wallet)?.wins||0;
-    // A seat battle can crown a player behind on wins. A rival needs a
-    // new lead, not the very same lead they had when they lost the seat.
-    if(leader.wins>count(after,king.wallet)&&count(prior,leader.wallet)<=count(prior,king.wallet)){
-      crown(book,leader,expires);
-    }
-  }
+  const king=book.king;
+  if(!king||king.ends>now)return;
+  const job='pot-'+king.id;
+  queue(book,job,'crown',king.wallet,book.pot,king.ends);
+  notify(book,{at:king.ends,kind:'crown',name:king.name,amount:book.pot,job});
+  book.last={name:king.name,amount:book.pot,job,at:king.ends,streak:book.streaks[king.wallet].streak};
+  book.pot=0;book.king=null;book.streaks={};cancelBids(book);
 }
 function settle(book,r){
   if(r.phase!=='play'||r.winner==null)return;
@@ -67,16 +45,18 @@ function settle(book,r){
   queue(book,job,'duel',w.wallet,PRIZE,at);
   r.phase='final';r.expires=at+DAY;r.job=job;
   book.house+=HOUSE;book.pot+=POT;book.total++;
-  const win={wallet:w.wallet,name:w.name,owner:w.id,at};
-  book.wins.push(win);
-  const ranking=leaders(book);
-  const direct=king&&r.bid===king.id;
-  const leader=ranking[0],current=ranking.find(x=>x.wallet===king?.wallet);
-  const takeover=!king||direct&&w.wallet!==king.wallet||
-    (!direct&&leader.wallet===w.wallet&&leader.wallet!==king.wallet&&leader.wins>(current?.wins||0));
-  if(takeover)crown(book,win,at);
-  r.took=takeover;
-  notify(book,{at,kind:takeover?'take':'win',name:w.name,amount:PRIZE,job});
+  const loser=r.players[1-r.winner];
+  delete book.streaks[loser.wallet];
+  const streak=1+(book.streaks[w.wallet]?.streak||0);
+  book.streaks[w.wallet]={wallet:w.wallet,name:w.name,owner:w.id,streak,achieved:book.total};
+  const [leader]=leaders(book);
+  // Beating the king breaks their streak. A third player can inherit the lead.
+  if(king?.wallet!==leader.wallet)crown(book,leader,at);
+  else if(w.wallet===king.wallet){king.name=w.name;king.owner=w.id}
+  r.took=king?.wallet!==leader.wallet&&w.wallet===leader.wallet;
+  r.crowned=king?.wallet!==leader.wallet?leader.name:null;
+  r.streak=streak;
+  notify(book,{at,kind:r.took?'take':'win',name:w.name,amount:PRIZE,job});
 }
 function reconcile(book,now){
   now=Math.max(now,book.at);
@@ -104,10 +84,10 @@ function hillView(book,id){
   const rooms=Object.values(book.rooms);
   const own=rooms.filter(r=>r.phase!=='closed'&&r.players.some(p=>p.id===id));
   const show=r=>({id:r.id,phase:r.phase,bid:!!r.bid,names:r.players.map(p=>p.name),expires:r.expires});
-  return {time:at,pot,total,king:king&&{id:king.id,name:king.name,mine,since:king.since,ends:king.ends,
-      wins:ranking.find(w=>w.wallet===king.wallet)?.wins||0},
+  return {time:at,pot,total,network:'solana:mainnet',terms:{entry:ENTRY,prize:PRIZE,pot:POT,house:HOUSE},king:king&&{id:king.id,name:king.name,mine,since:king.since,ends:king.ends,
+      streak:book.streaks[king.wallet].streak},
     last:last&&{...last,paid:book.jobs[last.job]?.paid},
-    leaders:ranking.slice(0,5).map(w=>({name:w.name,wins:w.wins,king:king?.wallet===w.wallet})),
+    leaders:ranking.slice(0,5).map(w=>({name:w.name,streak:w.streak,king:king?.wallet===w.wallet})),
     own:own.filter(r=>r.phase!=='final').map(show),
     latest:own.filter(r=>r.phase==='final').sort((a,b)=>b.ended-a.ended).slice(0,3).map(show),
     bids:mine?rooms.filter(r=>r.phase==='open'&&r.bid===king.id).map(show):[],
@@ -117,7 +97,7 @@ function view(book,r,id,bank){
   const data=summary(r,id,book.at);
   const {seat}=data;
   const funding=r.funding;
-  return {...data,phase:r.phase,bid:!!r.bid,king:book.king?.name,pot:book.pot,took:r.took,
+  return {...data,phase:r.phase,bid:!!r.bid,king:book.king?.name,pot:book.pot,took:r.took,crowned:r.crowned,streak:r.streak,
     canAccept:!!(r.bid&&book.king?.owner===id&&r.bid===book.king.id),
     signed:!!funding?.sigs[seat],payment:r.deposit,paid:book.jobs[r.job]?.paid,
     entry:seat>=0&&r.phase==='sign'&&!funding.sigs[seat]?bank.entry(r):undefined,
@@ -137,6 +117,10 @@ function freeSeat(book,wallet,id,skip){
 }
 function league(store,bank,clock){
   const change=async mutator=>store.update(BOOK,async (book=empty())=>{
+    if(bank){
+      book.vault??=bank.vault;book.houseAddress??=bank.house;
+      check(book.vault===bank.vault&&book.houseAddress===bank.house,'Treasury mismatch.',503);
+    }
     const now=reconcile(book,clock());
     if(mutator)await mutator(book,now);
     return book;
@@ -164,6 +148,7 @@ function league(store,bank,clock){
         }
         const status=await bank.advance(tx);
         if(status==='pending')continue;
+        if(status==='review'){console.error('Check unconfirmed withdrawal',item.job);continue}
         book=await change((b,now)=>{
           if(item.room){
             const r=b.rooms[item.room];
@@ -178,31 +163,36 @@ function league(store,bank,clock){
             delete j.tx;
           }
         });
-      }catch(e){console.error('Devnet settlement pending',e.name)}
+      }catch(e){console.error('Mainnet settlement pending',e.name)}
     }
     return book;
   }
   async function request(body,id){
+    const received=clock();
     verifyOp(body);
     const {action,room:code}=body;
+    if(body.network!==undefined)check(body.network==='solana:mainnet','Mainnet only.');
+    if(body.cluster!==undefined)check(body.cluster==='mainnet-beta','Mainnet only.');
     const freshEntry=async now=>({hash:await bank.latest(),sigs:[null,null],checkAt:now+50000});
-    check(bank||action==='board','Devnet is offline.',503);
+    check(bank||action==='board'||action==='tick','Mainnet entries are closed.',503);
     if(action==='board'||action==='tick'){
       const current=await store.read(BOOK);
       if(!current)return {...hillView({...empty(),at:clock()},id),enabled:!!bank};
+      check(!bank||current.vault===bank.vault&&current.houseAddress===bank.house,'Treasury mismatch.',503);
       const now=clock();
-      const due=current.king?.ends<=now||current.wins[0]?.at<=now-HOUR||
+      const due=current.king?.ends<=now||
         Object.values(current.rooms).some(r=>r.phase==='play'?r.deadline&&r.deadline<=now:r.phase!=='confirm'&&r.expires<=now);
       let book=due?await change():{...current,at:Math.max(current.at,now)};
-      if(action==='tick')book=await drain(book);
+      if(action==='tick'&&bank)book=await drain(book);
       return {...hillView(book,id),enabled:!!bank};
     }
     const fresh=action==='create'||action==='bid',roomId=fresh?uid():code;
     let book=await change(async(b,now)=>{
       if(fresh){
         const wallet=prove(body.login,id,now);
+        await bank.ready(b);
         freeSeat(b,wallet,id);
-        check(wallet!==bank.vault,'Choose a player wallet.');
+        check(wallet!==bank.house&&wallet!==bank.vault,'Choose a player wallet.');
         if(action==='bid'){
           check(b.king&&body.reign===b.king.id,'That reign ended.',409);
           check(b.king.wallet!==wallet&&b.king.owner!==id,'You hold the seat.');
@@ -228,7 +218,7 @@ function league(store,bank,clock){
       if(action==='join'){
         check(r.phase==='open'&&i===-1,'Seat unavailable.',409);
         const wallet=prove(body.login,id,now);
-        check(wallet!==r.players[0].wallet&&wallet!==bank.vault,'Use a different wallet from the host.');
+        check(wallet!==r.players[0].wallet&&wallet!==bank.house&&wallet!==bank.vault,'Use a different wallet from the host.');
         if(r.bid)check(b.king?.id===r.bid&&b.king.wallet===wallet&&b.king.owner===id,'Only the reigning king can accept.',403);
         freeSeat(b,wallet,id);
         const player=name(body.name);
@@ -245,19 +235,23 @@ function league(store,bank,clock){
         if(await bank.height()>r.funding.hash.lastValidBlockHeight){
           r.funding=await freshEntry(now);return;
         }
+        await bank.ready(b);
         bank.authorize(r,i,body.signed);
         if(r.funding.wire)r.phase='confirm';
         return;
       }
-      check(action==='submit','Unknown request.');
+      check(action==='pitch'||action==='swing','Ranked games require live swings.',409);
       if(r.phase==='final')return;
       check(r.phase==='play','Both entries must finalize first.',409);
-      submit(r,i,body,now);
+      playPitch(r,i,body,now,received);
       settle(b,r);
     });
     const room=find(book,roomId);
     if(room.phase==='confirm'||room.phase==='final'&&!book.jobs[room.job]?.paid)book=await drain(book,roomId);
-    return view(book,find(book,roomId),id,bank);
+    const current=find(book,roomId),out=view(book,current,id,bank);
+    const last=current.players[out.seat]?.last;
+    if(action==='swing'&&last&&last.id===body.pitchId)out.call=last;
+    return out;
   }
   return request;
 }

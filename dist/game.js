@@ -61,6 +61,44 @@ let selected=Number(read('bat'))||0;
 if(!bats[selected]||bats[selected].cost>career)selected=0;
 let earned=0,startingPoints=career;
 let match=null;
+const ranked=()=>match?.mode==='sol';
+function serverElapsed(){
+  return (performance.now()+match.serverOffset-match.livePitch.start)/1000;
+}
+function returnToRoom(round){
+  if(match===round)enterLobby(round.id);
+}
+async function fetchPitch(round,index){
+  try{
+    const data=await pvp.request('pitch',{mode:'sol',room:round.id,round:round.round,index});
+    if(match!==round)return;
+    const active=data.turn?.pitch;
+    if(!active||data.round!==round.round){returnToRoom(round);return}
+    round.livePitch=active;pitch=active.ball;
+    if(state==='play')$('prompt').textContent='Get ready';
+  }catch{returnToRoom(round)}
+}
+async function sendSwing(round,move){
+  const token=round.livePitch;
+  setPhase('checking');
+  $('prompt').textContent='Checking swing…';
+  try{
+    const data=await pvp.request('swing',{mode:'sol',room:round.id,round:round.round,
+      pitchId:token.id,index:token.ball.id,move});
+    if(match!==round)return;
+    if(data.call?.id!==token.id){returnToRoom(round);return}
+    round.result=data;
+    const input=data.call.input;
+    const flight=input&&game.swing(pitch,...input);
+    if(!flight){
+      if(input){missed=true;pitch.missAt=elapsed;sound.swing()}
+      elapsed=pitch.duration+pitch.window;callAtPlate();
+    }else{
+      elapsed=input[0]/1000;swung=clock;
+      contact(flight,input[1]);
+    }
+  }catch{returnToRoom(round)}
+}
 const pvp=new ChallengeLobby(home,async round=>{
   arm();
   if(await ready===false)throw Error('Field failed to load. Reload to retry.');
@@ -164,6 +202,10 @@ function spark(x,y,n,colors){
 function windup(){
   setPhase('ready');pose=0;swung=-8;waiting=false;missed=false;strikeLevel=0;
   prevOrigin=pitch?pitch.origin:.5;pitch=game.pitch();
+  if(ranked()){
+    match.livePitch=null;
+    fetchPitch(match,pitch.id);
+  }
   $('prompt').textContent='';
   if(match){
     hud();
@@ -184,6 +226,7 @@ function launch(){
 }
 function swing(){
   if(state!=='play'||phase!=='pitch'||missed)return;
+  if(ranked()){sendSwing(match,stance());return}
   const ms=Math.round(elapsed*1000);
   const delta=(match?ms/1000:elapsed)-pitch.duration;
   if(pitch.warm&&delta<-pitch.window){return}
@@ -193,7 +236,10 @@ function swing(){
     $('prompt').textContent=pitch.wide?'Chased it!':'Too early!';return;
   }
   const move=stance();
-  fly=match?game.swing(pitch,ms,move):game.drive(pitch,delta,move);fly.move=move;fly.before=game.bases;waiting=false;setPhase('contact');
+  contact(match?game.swing(pitch,ms,move):game.drive(pitch,delta,move),move);
+}
+function contact(flight,move){
+  fly=flight;fly.move=move;fly.before=game.bases;waiting=false;setPhase('contact');
   $('prompt').textContent='';$('callout').hidden=true;
   sound.bat(selected,fly.bunt);
   if(fly.bunt){spark(zx,zy,7,['#fff','#ffdf6c']);return}
@@ -253,9 +299,11 @@ function advance(dt){
   for(const s of sparks){s.life-=dt;s.x+=s.dx*dt;s.y+=s.dy*dt;s.dy+=u*.85*dt}
   sparks=sparks.filter(s=>s.life>0);
   if(phase==='ready'){
-    if(clock>=bannerEnd&&age>.54)launch();
+    if(ranked()){
+      if(match.livePitch&&serverElapsed()>=0)launch();
+    }else if(clock>=bannerEnd&&age>.54)launch();
   }else if(phase==='pitch'){
-    elapsed+=dt;
+    elapsed=ranked()?serverElapsed():elapsed+dt;
     if(pitch.warm&&elapsed>=pitch.duration){
       elapsed=pitch.duration;
       if(!waiting){
@@ -263,7 +311,7 @@ function advance(dt){
         $('prompt').textContent='First pitch waits for you';
       }
     }
-    if(elapsed>pitch.duration+pitch.window)callAtPlate();
+    if(elapsed>pitch.duration+pitch.window){if(ranked())sendSwing(match,null);else callAtPlate()}
   }else if(phase==='contact'&&age>.255){setPhase('fly');sparks=[]}
   else if(phase==='fly'&&age>=fly.hang)land();
   else if(phase==='strike'){
@@ -929,7 +977,7 @@ function reviewFrame(now){
   raf=requestAnimationFrame(reviewFrame);
 }
 function instantReplay(automatic=false){
-  if(!lastPlay.length||!['play','pause','end'].includes(state))return;
+  if(!lastPlay.length||!['play','pause','end'].includes(state)||ranked()&&!automatic)return;
   const scenes=replayScenes(automatic);reviewed=true;
   review={automatic,scenes,age:0,time:0,previous:-1,from:state,duration:scenes.reduce((n,s)=>n+s.seconds,0)};
   cancelAnimationFrame(raf);clearMoves();arm();sound.rewind();state='replay';main.dataset.view=state;
@@ -964,7 +1012,13 @@ function begin(){
   rack.el.hidden=true;startingPoints=career;earned=0;clearMoves();
   $('shade').hidden=true;$('cover').hidden=true;$('best').hidden=true;field.hidden=false;$('stop').hidden=false;
   main.dataset.view='play';$('prompt').textContent='';$('callout').hidden=true;
-  state='play';game=match?new Duel(match.seed,match.round>0):new Ballgame(selected);clock=shudder=bannerEnd=0;pitch=fly=null;sparks=[];hud();resize();windup();
+  state='play';game=match?new Duel(match.seed,match.round>0):new Ballgame(selected);
+  if(ranked()){
+    game.pitches=match.turn.index;
+    const prior=match.players[match.seat].score;
+    game.feet=prior.feet;game.homers=prior.hr;game.hits=prior.hits;
+  }
+  clock=shudder=bannerEnd=0;pitch=fly=null;sparks=[];hud();resize();windup();
   sound.scene('live');stamp=performance.now();frame(stamp);
 }
 async function start(index){
@@ -988,7 +1042,9 @@ function home(){
 function pause(){
   if(review)leaveReview();
   sound.scene('quiet');
-  if(state!=='play')return;clearMoves();state='pause';cancelAnimationFrame(raf);
+  if(state!=='play')return;
+  if(ranked()){returnToRoom(match);return}
+  clearMoves();state='pause';cancelAnimationFrame(raf);
   if(match){
     modal('PvP  /  '+game.feet+' FT','TIME OUT','<p>Uncaught hits count. Equal scores go to sudden death.<br>Once your opponent finishes, you have five minutes to reply.</p>','Resume',resume,'Leave round',()=>enterLobby());
     return;
@@ -1013,6 +1069,10 @@ function finish(){
     const round=match;
     state='lobby';match=null;clearMoves();sound.scene('quiet');
     $('stop').hidden=field.hidden=true;main.dataset.view='lobby';
+    if(round.mode==='sol'){
+      pvp.show('FINAL CALL','<p>Checking the score…</p>',[['Refresh',()=>pvp.open(round.id)]]);
+      pvp.run(()=>pvp.next(round.result));return;
+    }
     pvp.finish(round,game.inputs);return;
   }
   state='end';clearMoves();const record=game.points>best;

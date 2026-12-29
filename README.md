@@ -27,26 +27,31 @@ Two bats are ready to go. Career points unlock four more. Your browser remembers
 Open [PvP](https://www.nukecubafromorbit.com/?pvp=1). Both players get the same six pitches and a wooden bat. Uncaught hits count in feet. If the scores match, both sides get one identical extra pitch at a time until someone wins. No extra entry, no inning limit and no split prize.
 
 - **Free 1v1** lets you bat first and share a link with a friend for 24 hours. Return through **Last duel** in the same browser.
-- **Ranked 1v1** uses Solana Devnet test tokens. Connect a Wallet Standard wallet that supports Devnet, message signing and transaction signing. Both players approve the same transaction for 1 test SOL each. The host also pays the network fee. An ignored offer expires after five minutes without charging either player.
-- **Practice** lets you try the pitches solo. Practice and free games have no effect on the hill or solo career.
+- **Ranked 1v1** uses Solana Mainnet only. Each player approves 1 SOL in a single shared transaction. The host pays the entry network fee. Offers expire after five minutes. An ignored offer costs nothing.
+- **Practice** lets you try the pitches solo. Free games and practice leave ranked streaks and career points alone.
 
-After one player posts a score in a full room, the opponent has five minutes to finish that inning or forfeit. For free invites the clock starts when the second player joins. If neither player has submitted an extra pitch, the match stays open.
+In ranked play the server sends one pitch at a time and scores a swing when it arrives. Network latency affects the timing. Once a player finishes an inning, the opponent has five minutes to finish or forfeit. For a free invitation this clock starts when the guest joins. If neither player has submitted the extra pitch, the match stays open.
 
 ### King of the Hill
 
-Each ranked win pays 1.50 test SOL to the winner. The loser gets zero. Of the remaining 0.50, 70% (0.35) goes into the hill pot and 0.15 stays in the game vault before payout network fees.
+| Per completed match | SOL | Share of both entries |
+| --- | ---: | ---: |
+| Winner | 1.50 | 75% |
+| Hill pot | 0.44 | 22% |
+| House | 0.06 | 3% |
+| Loser | 0 | 0% |
 
-The first winner takes the crown. Take the lead in ranked wins over the last 60 minutes to steal it. Matching the king's win count leaves the crown in place. The king can play or go offline and cannot change the price.
+The longest active winning streak holds the crown. Each ranked win adds one. Losing or forfeiting resets your streak to zero. When players have the same streak, whoever reached it first leads. Extra pitches cost nothing and count toward a single result.
 
-**Challenge king** offers a direct battle. The king can accept, decline or ignore it. Winning an accepted challenge takes the seat immediately, even from behind on wins. If the reign ends after both players commit, the match continues as an ordinary ranked duel.
+**Challenge king** invites the current king to play for the same fixed entry. The king can accept, decline or sit out. Beating the king ends their streak. Whoever has the longest surviving streak gets the crown, including a player who sat out that match.
 
-A takeover restarts the 60-minute clock and carries the pot forward. A successful defense keeps the original deadline. Hold the crown for the full hour and the server pays the whole pot to your wallet, even if you're offline. You keep your match winnings. A payout resets the standings and opens the seat.
+Hold the crown for 60 consecutive minutes to collect the pot on top of your match winnings. Defending successfully keeps the timer running. A takeover restarts it and carries the pot forward. Streaks last until a loss or the end of the contest. After a full hold, the payout locks in, standings clear and the next winner starts a fresh contest.
 
-### Test network only
+### Mainnet and custody
 
-The game server holds test SOL and signs payouts. It recalculates scores from browser-reported swing times, which players can manipulate. Do not use real funds. Player names and standings are public. Anyone with a match link can see the players' wallet addresses and result. Keep the same browser session to resume a match or accept a bid.
+The server holds entries in a dedicated signing wallet and pays prizes automatically. A signed entry requires both players. The match fee applies once and the hill winner receives the full pot. Mainnet is separate from all earlier test results. Free 1v1 and practice stay available when ranked entries are closed.
 
-Free records expire after three days without writes. Ranked results are available for 24 hours. Funded matches stay open until settled. Pending payments, aggregate totals and the latest hill award persist across deployments.
+Wallet addresses and transaction receipts are public. Keep your browser session to resume play or answer bids. A match remains open if neither player finishes. Server timing prevents uploading a fabricated score sheet, but automated swings and colluding wallets remain possible. The game uses a server wallet and a private ledger. It has no independent escrow or dispute resolution.
 
 ## Run locally
 
@@ -60,9 +65,11 @@ Open [localhost:8000](http://localhost:8000/).
 
 For online play, deploy `dist/` as the Vercel project root with no framework preset. Connect a private Blob store to the project, which supplies `BLOB_READ_WRITE_TOKEN` to `api/pvp.js`. Keep this variable on the server. For local multiplayer development, use `vercel dev` inside `dist/` with a separate private test store.
 
-For ranked Devnet play, generate a dedicated Ed25519 test key and set `PVP_DEVNET_KEY` to its base64 PKCS#8 DER private key in sensitive, server-only settings. Use separate keys for production and preview, and never use an existing wallet. Keep the same key while any entries or prizes are outstanding. Without this key, only free games and practice are enabled.
+Ranked entries require a dedicated, backed-up Mainnet signer controlled by the operator. The production function reads `PVP_MAINNET_KEY` as base64 PKCS#8 Ed25519 DER. Keep signing material in server-only secret storage. Never commit it or use a personal wallet. A missing signer disables deposits. Preview deployments ignore signing keys. `PVP_MAINNET_RPC` selects an HTTPS endpoint. The server checks Mainnet identity before requesting a blockhash and broadcasting transactions.
 
-Set a random server-only `CRON_SECRET` for production. The every-minute Vercel cron in [vercel.json](dist/vercel.json) checks the hour deadline and retries pending transactions. The server stores the signed transaction before sending it. A pending payout can take several checks to finalize.
+By default the vault retains the house share, with payout network fees paid from its balance. If a separate `PVP_HOUSE_ADDRESS` receives the full fee alongside the match prize, the vault needs its own SOL reserve for network fees and minimum balance. The ledger pins both addresses. Changing either requires reconciling outstanding balances and migrating the ledger.
+
+Set a random server-only `CRON_SECRET` for production. The every-minute Vercel cron in [vercel.json](dist/vercel.json) checks the crown deadline and pending transactions. The server saves the signed transaction before sending. An expired withdrawal with no confirmed outcome requires manual reconciliation. Check the recorded signature on the network before any intervention.
 
 ## Tests
 
