@@ -5,6 +5,7 @@ use crate::rules::pitches;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 pub use solo_receipt::verify_solo;
+pub(crate) use solo_receipt::verify_solo_bunts;
 
 pub const PITCHES_PER_ROUND: usize = pitches(0);
 
@@ -163,6 +164,35 @@ struct Flight {
     aimed: bool,
 }
 
+// Evidence is derived during scoring, never accepted from a receipt. Keep the
+// first successful play so a reader can find it even in a long overtime game.
+#[derive(Default, Serialize)]
+pub(crate) struct BuntProof {
+    count: usize,
+    first: Option<Bunt>,
+}
+
+#[derive(Serialize)]
+struct Bunt {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    round: Option<usize>,
+    pitch: usize,
+    feet: u32,
+}
+
+impl BuntProof {
+    fn observe(&mut self, f: &Flight, round: Option<usize>, pitch: usize) {
+        if f.bunt && !f.caught {
+            self.count += 1;
+            self.first.get_or_insert(Bunt {
+                round,
+                pitch,
+                feet: f.feet,
+            });
+        }
+    }
+}
+
 // The diamond is normalized to the outfield camera. Scale the axes to match
 // the camera before measuring a fielder's running distance.
 fn drive(p: &Pitch, delta: f64, movement: Move, bat: usize) -> Flight {
@@ -264,9 +294,18 @@ fn swing(p: &Pitch, input: &Value) -> Result<Option<Flight>, String> {
 }
 
 pub fn score(seed: u32, inputs: &Value, extra: bool) -> Result<Value, String> {
+    score_round(seed, inputs, usize::from(extra), &mut BuntProof::default())
+}
+
+pub(crate) fn score_round(
+    seed: u32,
+    inputs: &Value,
+    round: usize,
+    bunts: &mut BuntProof,
+) -> Result<Value, String> {
     let inputs = inputs
         .as_array()
-        .filter(|v| v.len() == pitches(extra as u64))
+        .filter(|v| v.len() == pitches(round as u64))
         .ok_or("Wrong pitch count")?;
     let (mut feet, mut hr, mut hits) = (0, 0, 0);
     for (id, input) in inputs.iter().enumerate() {
@@ -274,6 +313,7 @@ pub fn score(seed: u32, inputs: &Value, extra: bool) -> Result<Value, String> {
             continue;
         }
         if let Some(f) = swing(&Pitch::duel(seed, id), input)? {
+            bunts.observe(&f, Some(round + 1), id + 1);
             if !f.caught {
                 feet += f.feet;
                 hr += u32::from(f.home);

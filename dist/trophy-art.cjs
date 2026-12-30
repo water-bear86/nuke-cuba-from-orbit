@@ -93,7 +93,7 @@ function medal(){
 function escape(text){
   return text.replace(/[^\x20-\x7e]/g,'?').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 }
-function art(receipt,digest){
+function art(receipt,digest,bunts){
   if(typeof digest!=='string'||!/^[a-f0-9]{64}$/i.test(digest)||!['free','sol'].includes(receipt?.mode)||
     ![0,1].includes(receipt.winner)||receipt.players?.length!==2||!Array.isArray(receipt.rounds)||!receipt.rounds.length)
     throw Error('Expected a finished duel and a SHA-256 digest.');
@@ -103,6 +103,7 @@ function art(receipt,digest){
     return {name:name.toUpperCase(),feet:score.feet};
   });
   const champ=players[receipt.winner],rival=players[1-receipt.winner];
+  const badge=bunts?.[receipt.winner]?.count;
   const type=receipt.mode==='sol'?'RANKED':'FREE';
   const final=receipt.forfeit?'FORFEIT':'FINAL';
   const overtime=receipt.rounds.length>1?' OT '+(receipt.rounds.length-1):'';
@@ -120,7 +121,8 @@ function art(receipt,digest){
     const x=12+i*2,y=142+(i*13+bytes[i%32])%15;
     stands+='M'+x+' '+y+'h2v2h-2Z';
   }
-  const title=champ.name+' wins against '+rival.name+' / '+score+' / '+final+overtime;
+  const title=champ.name+' wins against '+rival.name+' / '+score+' / '+final+overtime+
+    (badge?' / PROOF OF BUNT x'+Number(badge):'');
   return '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img">'+
     '<title>'+escape(title)+'</title><desc>Nuke Cuba From Orbit / '+type+' / '+escape(title)+' / '+digest+'</desc>'+
     `<defs>
@@ -142,7 +144,8 @@ function art(receipt,digest){
     label('NUKE CUBA FROM ORBIT',129,18,11,182,paper,-9,'#af263c')+
     mirror(path('M23 145H72V163H23L31 154Z','#c5213f',ink,3)+path('M52 152H77V164H69Z','#640d30'))+
     path('M53 132H203V156H53Z',ink,ink,4)+path('M53 132H203V156H53Z','url(#ribbon)',sun,1.5)+
-    mirror(star(68,144,10,sun))+label('WINNER',129,137,13,99,paper,-9,'#8e1232')+
+    mirror(star(68,144,10,sun))+(badge?label('PROOF OF BUNT',129,138,11,104,paper,-9,'#8e1232'):
+      label('WINNER',129,137,13,99,paper,-9,'#8e1232'))+
     label(champ.name,130,165,21,205,'url(#gold)',-9,'#922444')+
     label(score,128,193,11,188,paper)+label('VS '+rival.name,128,210,8,182,foil)+
     path('M16 225H240V226H16ZM16 228H240V229H16Z','#49386d')+

@@ -84,6 +84,7 @@ fn replay_duel(r: &V) -> Check<V> {
         json!({"feet":0,"hits":0,"hr":0}),
     ];
     let mut history = Vec::with_capacity(rounds.len());
+    let mut bunts = [game::BuntProof::default(), game::BuntProof::default()];
     for (n, round) in rounds.iter().enumerate() {
         exact(round, &["seed", "inputs"])?;
         let seed = seed(&round["seed"])?;
@@ -105,7 +106,7 @@ fn replay_duel(r: &V) -> Check<V> {
                 game::score(seed, &V::Array(padded), n > 0)?;
                 continue;
             }
-            let score = game::score(seed, turn, n > 0)?;
+            let score = game::score_round(seed, turn, n, &mut bunts[i])?;
             for key in ["feet", "hr", "hits"] {
                 let value = totals[i][key].as_u64().unwrap() + score[key].as_u64().unwrap();
                 totals[i][key] = value.into();
@@ -123,7 +124,10 @@ fn replay_duel(r: &V) -> Check<V> {
             return Err("Player score does not match the swings.".into());
         }
     }
-    Ok(json!({"mode":r["mode"],"winner":winner,"score":totals,"history":history,"forfeit":forfeit}))
+    Ok(
+        json!({"mode":r["mode"],"winner":winner,"score":totals,"history":history,
+              "forfeit":forfeit,"bunts":bunts}),
+    )
 }
 pub fn verify(r: &V) -> Check<V> {
     if r["v"] != 1 {
@@ -133,13 +137,17 @@ pub fn verify(r: &V) -> Check<V> {
         Some("free" | "sol") => replay_duel(r),
         Some("practice") => {
             exact(r, &["v", "mode", "seed", "inputs", "score"])?;
-            let score = game::score(seed(&r["seed"])?, &r["inputs"], false)?;
+            let mut bunts = game::BuntProof::default();
+            let score = game::score_round(seed(&r["seed"])?, &r["inputs"], 0, &mut bunts)?;
             if r["score"] != score {
                 return Err("Practice score does not match.".into());
             }
-            Ok(json!({"mode":"practice","score":score}))
+            Ok(json!({"mode":"practice","score":score,"bunts":[bunts]}))
         }
-        Some("solo") => Ok(json!({"mode":"solo","score":game::verify_solo(r)?})),
+        Some("solo") => {
+            let (score, bunts) = game::verify_solo_bunts(r)?;
+            Ok(json!({"mode":"solo","score":score,"bunts":[bunts]}))
+        }
         _ => Err("Unknown game type.".into()),
     }
 }

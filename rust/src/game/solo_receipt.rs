@@ -5,8 +5,13 @@ use crate::arcade::swing_window;
 
 type Play = (Vec<f64>, Option<(f64, Move)>);
 
-fn replay(g: &mut Game, play: &Value) -> Result<(), String> {
+fn replay(g: &mut Game, play: &Value, bunts: &mut BuntProof) -> Result<(), String> {
     let (rolls, input): Play = read(play)?;
+    // Serde also accepts externally tagged objects for a unit enum. A game
+    // transcript always records a literal move string, just like duel swings.
+    if input.is_some() && !play[1][1].is_string() {
+        return Err("Invalid solo swing.".into());
+    }
     if g.over || rolls.len() != g.draws() {
         return Err("Unexpected pitch or random draw count.".into());
     }
@@ -36,6 +41,7 @@ fn replay(g: &mut Game, play: &Value) -> Result<(), String> {
         g.take(false);
     } else {
         let f = drive(&p, time - p.duration, movement, g.bat);
+        bunts.observe(&f, None, g.pitches);
         g.land(Landing {
             caught: f.caught,
             bases: f.bases,
@@ -49,6 +55,10 @@ fn replay(g: &mut Game, play: &Value) -> Result<(), String> {
 }
 
 pub fn verify_solo(receipt: &Value) -> Result<Value, String> {
+    verify_solo_bunts(receipt).map(|(score, _)| score)
+}
+
+pub(crate) fn verify_solo_bunts(receipt: &Value) -> Result<(Value, BuntProof), String> {
     if receipt["v"] != 1
         || receipt["mode"] != "solo"
         || receipt.as_object().map(|x| x.len()) != Some(5)
@@ -61,8 +71,9 @@ pub fn verify_solo(receipt: &Value) -> Result<Value, String> {
     }
     let plays = receipt["plays"].as_array().ok_or("Missing plays.")?;
     let mut g = Game::solo(bat);
+    let mut bunts = BuntProof::default();
     for play in plays {
-        replay(&mut g, play)?;
+        replay(&mut g, play, &mut bunts)?;
     }
     if !g.over {
         return Err("Unfinished solo game.".into());
@@ -72,7 +83,7 @@ pub fn verify_solo(receipt: &Value) -> Result<Value, String> {
     if receipt["score"] != score {
         return Err("Solo result does not match the plays.".into());
     }
-    Ok(score)
+    Ok((score, bunts))
 }
 
 #[cfg(test)]
@@ -122,6 +133,7 @@ mod tests {
             ("/plays/0/1", Value::Null),
             ("/plays/0/1/0", json!(0.5)),
             ("/plays/0/1/1", json!("bunt")),
+            ("/plays/0/1/1", json!({"left":null})),
             ("/plays/1/1/1", json!("bad")),
             ("/plays/1/0", json!([0.0])),
             ("/plays/1/0/0", json!(1.0)),

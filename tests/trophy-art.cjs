@@ -28,6 +28,10 @@ function parse(xml){
   assert.match(parse(svg),/RANKED \/ CHAMPION_123 wins against FUDEL \/ 2815 - 2480 FT \/ FINAL OT 1/);
   assert(parse(svg).endsWith(digest));
   const visible=xml=>xml.slice(xml.indexOf('</desc>'));
+  assert.equal(art(receipt,digest,[{count:1},{count:0}]),svg,'Only the winning player earns the ribbon');
+  const bunt=art(receipt,digest,[{count:0},{count:2}]);
+  assert.match(parse(bunt),/PROOF OF BUNT x2/);
+  assert.notEqual(visible(svg),visible(bunt));
   assert.notEqual(visible(svg),visible(art(receipt,'f'.repeat(64))));
   const free=art({...receipt,mode:'free',rounds:[{}],forfeit:{deadline:123,ended:123}},digest);
   const note=parse(free);

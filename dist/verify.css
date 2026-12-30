@@ -46,3 +46,7 @@ button,.play{display:inline-grid;place-items:center;border:2px solid #928fd1;bac
 
 #cardLink{display:block;width:min(60vw,208px);margin:0 auto 1em}
 #card{display:block;width:100%;height:auto;box-shadow:0 6px #050222}
+#bunts{margin:1em auto;padding:.8em .5em;background:#171347;border-block:2px solid var(--gold)}
+#bunts h3{font:clamp(13px,3.8vw,19px)/1.55 Press,monospace;text-transform:uppercase;transform:skewX(-8deg);text-shadow:0 2px #b7144b}
+#bunts p{font-size:clamp(13px,3.5vw,17px);overflow-wrap:anywhere}
+#bunts p:nth-of-type(odd){margin-top:.45em;color:var(--aqua)}

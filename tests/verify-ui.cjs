@@ -39,6 +39,7 @@ const offline=()=>{throw Error('Unexpected request')};
     assert.deepEqual(calls,['receipt.verify']);
     assert.equal($('hash').textContent,hash(record));
     assert.equal($('source').textContent,'Local transcript');
+    assert.equal($('bunts').hidden,true);
     assert.match($('outcome').textContent,record.mode==='solo'?/Tremp wins/:record.mode==='practice'?/0 ft/:/RIGHT wins by forfeit/);
     if(record.mode==='sol'){
       assert.match($('scores').textContent,/Extra 1/);assert.match($('scores').textContent,/DNF/);
@@ -49,6 +50,27 @@ const offline=()=>{throw Error('Unexpected request')};
     $('save').click();
     assert.equal(name,'game-'+hash(record).slice(0,12)+'.json');
     assert.equal(size,Buffer.byteLength(JSON.stringify(record)));
+  });
+  const bunt={...practice,inputs:[[1747,'bunt'],[1842,'bunt'],[0,'bunt'],null,null,[1271,'bunt']],
+    score:{feet:48,hr:0,hits:2}};
+  const replay=record=>engine.call('receipt.verify',record).bunts;
+  const none={count:0,first:null};
+  // A caught bunt and an early swing do not count. The first and last pitches do.
+  assert.deepEqual(replay(bunt),[{count:2,first:{round:1,pitch:1,feet:24}}]);
+  assert.throws(()=>replay({...practice,bunts:replay(bunt)}));
+  const soloBunt={...solo,plays:solo.plays.map(([rolls,[ms]])=>[rolls,[ms,'bunt']]),
+    score:{...solo.score,points:100,runs:0,homers:0}};
+  assert.deepEqual(replay(soloBunt),[{count:1,first:{pitch:1,feet:24}}]);
+  const partial={...duel,rounds:[{seed:12,inputs:[[[1747,'bunt']],miss]}]};
+  assert.deepEqual(replay(partial),[none,none],'Unfinished turns do not earn a badge');
+  const extra={...duel,forfeit:null,rounds:[duel.rounds[0],{seed:12,inputs:[[null],[[1747,'bunt']]]}],
+    players:[duel.players[0],{name:'RIGHT',score:{feet:24,hr:0,hits:1}}]};
+  assert.deepEqual(replay(extra),[none,{count:1,first:{round:2,pitch:1,feet:24}}]);
+  await page(fragment(extra),offline,({$,state})=>{
+    assert.equal(state(),'pass');
+    assert.equal($('bunts').hidden,false);
+    assert.match($('bunts').textContent,/Proof of Bunt.*RIGHT.*Extra 1.*Pitch 1.*24 ft/);
+    assert(!($('bunts').textContent.includes('LEFT')));
   });
   const digest=hash(duel);
   const archived=record=>async url=>{
@@ -76,11 +98,14 @@ const offline=()=>{throw Error('Unexpected request')};
       Object.defineProperty($('file'),'files',{value:[file],configurable:true});
       $('file').dispatchEvent(new w.Event('change'));await wait();
     }
-    const raw=new TextEncoder().encode(JSON.stringify(practice));
+    const raw=new TextEncoder().encode(JSON.stringify(bunt));
     await upload({size:raw.length,arrayBuffer:async()=>raw.buffer});
     assert.equal(state(),'pass');
+    assert.match($('bunts').textContent,/2 bunt hits/);
     await upload({size:2*1024*1024+1});
     assert.equal(state(),'error');
+    assert.equal($('bunts').hidden,true);
+    assert.equal($('bunts').textContent,'');
     assert.equal($('hash').textContent,'');
     assert.match($('message').textContent,/2 MiB/);
   });

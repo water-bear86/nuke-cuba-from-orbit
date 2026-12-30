@@ -36,6 +36,15 @@
     const copy=control('button','Copy proof');
     const claim=control('button','Claim cNFT');
     const check=link('Check result',url||'/verify.html');
+    // Reveal the badge after verified play. Never trust a flag in the record.
+    if(url&&window.Orbital){
+      try{
+        if(window.Orbital.call('receipt.verify',receipt).bunts.some(b=>b.count)){
+          check.textContent='Proof of Bunt';
+          check.title='Check result and replay the bunt stats';
+        }
+      }catch{/* Keep the original proof accessible for inspection. */}
+    }
     row.append(check,copy);
     if(!url){
       status.textContent='Long game. Save your proof and open it in Check result.';

@@ -78,6 +78,13 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
     w.navigator.clipboard=undefined;
     button('Copy proof').click();await tick();
     assert.match(score.textContent,/Use Save proof/);
+    w.Orbital=require('../dist/orbital.js');
+    const bunt={v:1,mode:'practice',seed:12,inputs:[[1747,'bunt'],null,null,null,null,null],
+      score:{feet:24,hr:0,hits:1}};
+    show({},bunt);
+    assert.equal(check().textContent,'Proof of Bunt');
+    show({},{...bunt,score:{...bunt.score,feet:25}});
+    assert.equal(check().textContent,'Check result');
     console.log('PASS local and archived proof links, offline file, trophy states and click-only claim');
   }finally{w.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

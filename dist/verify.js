@@ -51,6 +51,19 @@
       $('scores').setAttribute('aria-label','Scrollable inning scores');
     }
   }
+  function showBunts(record,bunts){
+    const badge=$('bunts');
+    if(!bunts?.some(b=>b.count))return;
+    element(badge,'h3','Proof of Bunt');
+    bunts.forEach(({count,first},seat)=>{
+      if(!count)return;
+      const player=record.players?.[seat].name||'FUDEL';
+      const where=first.round>1?'Extra '+(first.round-1)+' · ':record.players?'Opening · ':'';
+      element(badge,'p',player+' · '+count+' bunt '+(count===1?'hit':'hits'));
+      element(badge,'p',(count>1?'First · ':'')+where+'Pitch '+first.pitch+' · '+first.feet+' ft');
+    });
+    badge.hidden=false;
+  }
   function display(record,result,hash,bytes,archive){
     const {mode,score}=result;
     $('mode').textContent=modes[mode];
@@ -62,6 +75,7 @@
       $('outcome').textContent=number(score.feet)+' ft';
       statistics([['Hits',score.hits],['Homers',score.hr],['Pitches',record.inputs.length]]);
     }else duel(record,result);
+    showBunts(record,result.bunts);
     if(archive&&['free','sol'].includes(mode)){
       $('cardLink').hidden=$('metadata').hidden=false;
       $('card').onerror=()=>{$('cardLink').hidden=true};
@@ -109,6 +123,7 @@
     $('save').onclick=null;
     $('mode').textContent=$('hash').textContent=$('outcome').textContent='';
     $('scores').replaceChildren();
+    $('bunts').hidden=true;$('bunts').replaceChildren();
     $('scores').removeAttribute('tabindex');$('scores').removeAttribute('aria-label');
     if(!file&&!archive&&!url.hash){
       $('source').textContent='Game proof';

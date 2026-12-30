@@ -16,16 +16,22 @@ const digestPattern=/^[a-f0-9]{64}$/;
 const roomPattern=/^[a-f0-9]{24}$/;
 const link=(digest,kind='proof')=>origin+'/api/pvp?'+kind+'='+digest;
 
-function verifyMatch(receipt){
+function replay(receipt){
   check(receipt&&['sol','free'].includes(receipt.mode),'A duel is required.');
   const result=call('receipt.verify',receipt);
   check(result.winner===receipt.winner,'Result mismatch.');
+  return result;
+}
+function verifyMatch(receipt){
+  replay(receipt);
   return hash(receipt);
 }
-function metadata(receipt,digest){
+const trophyName=(digest,badge)=>(badge.count?'Proof of Bunt':'Final Call')+' #'+digest.slice(0,10).toUpperCase();
+function metadata(receipt,digest,bunts=replay(receipt).bunts){
   const {players,winner,rounds,mode}=receipt;
   const victor=players[winner],other=players[1-winner];
-  const name='Final Call #'+digest.slice(0,10).toUpperCase();
+  const badge=bunts[winner],rival=bunts[1-winner];
+  const name=trophyName(digest,badge);
   const image=link(digest,'card');
   const label=receipt.forfeit?'by forfeit':victor.score.feet+' to '+other.score.feet+' ft';
   return {
@@ -36,6 +42,9 @@ function metadata(receipt,digest){
       {trait_type:'Winner',value:victor.name},{trait_type:'Innings',value:rounds.length},
       {trait_type:'Winning distance',value:victor.score.feet},
       {trait_type:'Finish',value:receipt.forfeit?'Forfeit':rounds.length===1?'Regulation':'Overtime'},
+      ...(badge.count?[{trait_type:'Proof of Bunt',value:badge.count},
+        {trait_type:'Winner’s first bunt',value:'Round '+badge.first.round+', pitch '+badge.first.pitch+', '+badge.first.feet+' ft'}]:[]),
+      ...(rival.count?[{trait_type:'Opponent bunt hits',value:rival.count}]:[]),
       {trait_type:'SHA-256',value:digest}
     ],
     properties:{category:'image',files:[{uri:image,type:'image/svg+xml'},{uri:link(digest),type:'application/json'}]},
@@ -59,41 +68,42 @@ function configuration(env=process.env){
 
 function results(store,{issuer,roles={},free=false}={}){
   async function archive(receipt){
-    const digest=verifyMatch(receipt),key='proof-'+digest;
+    const {bunts}=replay(receipt);
+    const digest=hash(receipt),key='proof-'+digest;
     const prior=await store.read(key);
     if(!prior){
-      try{await store.create(key,receipt);return digest}
+      try{await store.create(key,receipt)}
       catch{
         const saved=await store.read(key);
         check(saved&&hash(saved)===digest,'Proof archive unavailable.',503);
       }
     }else check(hash(prior)===digest,'Proof archive conflict.',409);
-    return digest;
+    return {digest,bunts};
   }
   async function read(digest){
     check(typeof digest==='string'&&digestPattern.test(digest),'Invalid proof ID.');
     const receipt=await store.read('proof-'+digest);
-    check(receipt&&verifyMatch(receipt)===digest,'Proof not found.',404);
-    return receipt;
+    check(receipt&&hash(receipt)===digest,'Proof not found.',404);
+    return {receipt,bunts:replay(receipt).bunts};
   }
   async function serve(query,res){
     const kind=['proof','card','metadata'].find(k=>Object.hasOwn(query,k));
-    const digest=query[kind],receipt=await read(digest);
+    const digest=query[kind],{receipt,bunts}=await read(digest);
     res.setHeader('Cache-Control','public, max-age=3600, immutable');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Access-Control-Allow-Origin','*');
     if(kind==='card'){
       res.setHeader('Content-Security-Policy',"default-src 'none'; sandbox");
       res.setHeader('Content-Type','image/svg+xml; charset=utf-8');
-      return res.status(200).send(art(receipt,digest));
+      return res.status(200).send(art(receipt,digest,bunts));
     }
-    return res.status(200).json(kind==='metadata'?metadata(receipt,digest):{digest,receipt});
+    return res.status(200).json(kind==='metadata'?metadata(receipt,digest,bunts):{digest,receipt});
   }
   async function present(data){
     if(!data.receipt||!['sol','free'].includes(data.receipt.mode))return data;
     // The original result and its local proof remain available if storage fails.
     try{
-      data.digest=await archive(data.receipt);
+      data.digest=(await archive(data.receipt)).digest;
       if(issuer){
         const saved=await store.read('trophy-'+data.receipt.id);
         if(saved&&saved.digest===data.digest){
@@ -109,8 +119,8 @@ function results(store,{issuer,roles={},free=false}={}){
   async function offer({receipt,owner}){
     check(issuer&&owner!==issuer.address,'Trophies unavailable.',503);
     checkPlayerWallet(owner,roles);
-    const digest=await archive(receipt);
-    const {name}=metadata(receipt,digest);
+    const {digest,bunts}=await archive(receipt);
+    const name=trophyName(digest,bunts[receipt.winner]);
     return issue({store,issuer,id:receipt.id,digest,owner,uri:link(digest,'metadata'),name});
   }
   async function claim(body,id,now){
@@ -147,7 +157,7 @@ function results(store,{issuer,roles={},free=false}={}){
   }
   // Poll only a persisted mint. No client may nominate a recipient here.
   async function refresh(digest){
-    const receipt=await read(digest);
+    const {receipt}=await read(digest);
     const saved=await store.read('trophy-'+receipt.id);
     check(saved&&saved.digest===digest,'No trophy submitted.',404);
     if(saved.status==='pending'&&issuer)return offer({receipt,owner:saved.owner});
