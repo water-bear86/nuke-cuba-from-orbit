@@ -64,3 +64,66 @@
  .bbRow:not(.bbRival) time{display:inline-block;margin:0 0 0 .7em}
  .bbTop{font-size:clamp(11px,3.35vw,14px)}
 }
+
+#hillCard .battleboard .hillBanner{width:100%;height:auto;aspect-ratio:4/1;margin:0;object-position:50% 45%;border-color:#ffbe47}
+.bbCrown{display:flex;justify-content:space-between;align-items:center;gap:.55em;padding:.43em .67em;
+  background:linear-gradient(105deg,#562645,#240b41 60%,#1b103e);color:var(--gold)}
+.bbCrown .bbWho{min-width:0}
+.bbCrown .bbMove{flex-shrink:0}
+.bbCrown button[data-king]{font-size:.84em;padding-inline:.72em;color:#260e3b;text-shadow:none;
+  background:linear-gradient(#fff49c 0 12%,#ffde37 12% 55%,#ffc431 55%);box-shadow:inset 0 -4px #e3842e,0 3px #070128}
+.bbChallengeStake{display:block;font-size:.84em;line-height:1.1;color:inherit;letter-spacing:.035em}
+.bbChallengeStake:empty{display:none}
+.bbCrown+.bbTop{padding:.36em .85em}
+.bbLeaders{display:flex;flex-wrap:wrap;list-style:none;padding:.35em .6em;gap:.3em .9em;
+  font-size:.83em;margin:0;border-block:1px solid #55467f;color:#ebeaff;justify-content:space-evenly}
+.bbLeaders li{display:flex;align-items:center;gap:.42em}
+.bbLeaders span{color:#a591ee}
+.bbLeaders em{color:var(--mint);font-style:normal}
+.bbLeaders li:first-child b{color:var(--gold)}
+.bbInbox .bbRow{grid-template-columns:minmax(0,1fr) auto auto}
+.bbInbox .bbMove{gap:.3em}
+.bbInbox .bbMove button{width:auto}
+.bbInbox .bbMove [data-decline]{background:#2c2355;color:#ffeef8;border-color:#9b8dd1;box-shadow:inset 0 -4px #170d37,0 3px #040328}
+@media(max-width:520px){
+  #hillCard .battleboard .hillBanner{aspect-ratio:3.45}
+  .bbCrown .bbMove button{font-size:clamp(11px,3.26vw,14px);padding-inline:.42em}
+  .bbInbox .bbRow{grid-template-columns:minmax(0,1fr) auto;gap:.22em .45em}
+  .bbInbox .bbRow .bbMove{grid-column:2;grid-row:1/3}
+  .bbInbox .bbRow .bbStake{text-align:left;padding-left:2em}
+  .bbInbox time{display:inline-block;margin-left:.6em}
+  .bbLeaders{font-size:.8em}
+}
+@media(max-width:350px){
+  .bbInbox .bbMove{flex-direction:column}
+  .bbInbox .bbMove button{width:5.4em;min-height:39px}
+}
+
+/* Wallet and entry controls share a short, aligned two-row strip. */
+.bbQuick{padding:.6em .7em;display:grid;gap:.48em;border-bottom:2px solid #594397;background:#141044}
+.bbAccess,.bbChallenge,.bbAccess label{display:flex;align-items:center;gap:.5em}
+.bbQuick .nameSlot,.bbIdentity{flex:1;min-width:0}
+#hillCard .bbQuick :is(input,select){min-width:0;max-width:100%;min-height:42px;padding:.3em;font-size:16px;flex:1;color:#fffce9}
+#hillCard .bbQuick #boardWallet{max-width:8.4em}
+.bbQuick button{min-height:42px;flex:none;padding:.38em .55em;border:2px solid #887dcf;background:#292360;
+  box-shadow:inset 0 -4px #181047,0 3px #060325;color:#acffec;font-size:.88em}
+.bbQuick #quickPost{min-width:8.2em;background:linear-gradient(#ff765f 0 10%,#ff3939 10% 50%,#dd193b 50%);
+  color:#fffce9;border-color:#ffe4d1;box-shadow:inset 0 -4px #a30a34,0 3px #060325;text-shadow:1px 2px #97112e}
+.bbQuick button:focus-visible{outline-offset:2px}
+.bbIdentity{display:flex;align-items:baseline;flex-wrap:wrap;gap:.24em .7em;color:var(--mint);overflow-wrap:anywhere}
+.bbIdentity code{font:600 .85em monospace;color:#dcd3ff}
+.bbChallenge small{display:block;color:#dcd3ff;font-size:.81em;white-space:nowrap}
+#boardStatus{color:#ffcb91;font-size:.88em;text-align:center;overflow-wrap:anywhere}
+#boardStatus:empty{display:none}
+@media(max-width:520px){
+ .bbQuick{padding:.55em}
+ .bbAccess,.bbChallenge,.bbAccess label{gap:.34em}
+ .bbQuick button{font-size:clamp(11px,3.25vw,14px);padding-inline:.42em}
+ .bbQuick .nameSlot label{font-size:0}
+ #hillCard .bbQuick #boardWallet{max-width:100%;width:100%}
+ .bbAccess:has(#boardWallet:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) auto}
+ .bbAccess:has(#boardWallet:not([hidden])) .nameSlot{grid-column:1/-1}
+ .bbChallenge:has(#boardCustom:not([hidden])){display:grid;grid-template-columns:auto minmax(0,1fr) auto}
+ #hillCard .bbChallenge #boardCustom{grid-column:2;grid-row:2;width:100%}
+ .bbChallenge:has(#boardCustom:not([hidden])) #quickPost{grid-column:3;grid-row:1/3}
+}

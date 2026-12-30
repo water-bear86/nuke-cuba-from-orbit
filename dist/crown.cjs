@@ -4,15 +4,29 @@ const Stakes=require('./stakes.js');
 const {check,prove}=require('./transfers.cjs');
 const {name,start,playPitch,forfeit,summary,TURN,DAY}=require('./rounds.cjs');
 const BOOK='crown-escrow-v2',uid=()=>randomBytes(12).toString('hex');
-const ONLINE=90_000;
+const ONLINE=90_000,SESSION=12*60*60*1000;
+function forget(book,id){
+  if(book.online)delete book.online[id];
+  if(book.sessions)delete book.sessions[id];
+}
+function identity(book,id,body,now){
+  const session=book.sessions?.[id];
+  const wallet=body.login===undefined?session?.wallet:prove(body.login,id,now);
+  check(wallet,'Sign in to your wallet again to play.',401);
+  const player=name(body.name??session?.name);
+  check((!session||session.wallet===wallet&&session.name===player)&&
+    (body.sessionWallet===undefined||body.sessionWallet===wallet),
+    'Wallet or player changed. Sign out and reconnect.',403);
+  return {wallet,player};
+}
 function register(book,id,wallet,player,now){
   const players=book.online??={};
   const prior=players[id];
   // Public challenge IDs are ephemeral and never expose a session token or wallet.
   for(const [session,p] of Object.entries(players)){
-    if(p.wallet===wallet&&session!==id)delete players[session];
+    if(p.wallet===wallet&&session!==id)forget(book,session);
   }
-  players[id]={id:prior?.wallet===wallet?prior.id:uid(),wallet,name:player,until:now+ONLINE};
+  players[id]={id:prior?.wallet===wallet?prior.id:uid(),wallet,name:player,until:Math.min(now+ONLINE,book.sessions[id].until)};
 }
 const active=r=>['open','sign','confirm','play'].includes(r.phase);
 function invited(book,r,id){
@@ -59,6 +73,7 @@ function settle(book,r){
 }
 function reconcile(book,now){
   now=Math.max(now,book.at);
+  for(const [id,s] of Object.entries(book.sessions||{}))if(s.until<=now)forget(book,id);
   for(const [id,p] of Object.entries(book.online||{}))if(p.until<=now)delete book.online[id];
   const rooms=Object.values(book.rooms);
   // Apply forfeits in deadline order so the first player to reach a streak keeps priority.
@@ -88,13 +103,14 @@ function hillView(book,id){
   const rivals=present.filter(([session])=>session!==id).map(([,p])=>({
     id:p.id,name:p.name,streak:streak(p.wallet),king:p.wallet===king?.wallet,busy:busy.has(p.wallet)
   })).sort((a,b)=>Number(a.busy)-Number(b.busy)||b.streak-a.streak||a.name.localeCompare(b.name));
-  const me=book.online?.[id];
+  const me=book.online?.[id],session=book.sessions?.[id];
   const show=r=>({id:r.id,terms:Stakes.terms(r.stake),phase:r.phase,bid:!!r.bid,direct:!!r.target,
     targetName:r.target?.name,names:r.players.map(p=>p.name),expires:r.expires,
     streak:streak(r.players[0].wallet),king:r.players[0].wallet===king?.wallet});
   return {time:at,total,network:'solana:mainnet',terms:Stakes.terms(Stakes.defaultEntry),stakes:{presets:Stakes.presets,min:Stakes.min,max:Stakes.max,step:Stakes.step},king:king&&{id:king.id,name:king.name,mine,since:king.since,
       streak:book.streaks[king.wallet].streak},
     rivals,onlineCount:present.length,me:me?.until>at?{id:me.id,name:me.name,until:me.until}:null,
+    session:session?.until>at?{name:session.name,wallet:session.wallet,until:session.until}:null,
     incoming:rooms.filter(r=>r.phase==='open'&&invited(book,r,id)).reverse().map(show),
     leaders:ranking.slice(0,5).map(w=>({name:w.name,streak:w.streak,king:king?.wallet===w.wallet})),
     own:own.filter(r=>!['final','expired'].includes(r.phase)).map(show),
@@ -200,14 +216,20 @@ function league(store,bank,clock){
     }
     if(['presence','heartbeat','offline'].includes(action)){
       const b=await change(async(book,now)=>{
-        if(action==='offline'){if(book.online)delete book.online[id];return}
+        if(action==='offline'){forget(book,id);return}
         if(action==='heartbeat'){
-          if(book.online?.[id])book.online[id].until=now+ONLINE;
+          const s=book.sessions?.[id];
+          if(s)register(book,id,s.wallet,s.name,now);
           return;
         }
         const player=name(body.name),wallet=prove(body.login,id,now);
         check(![bank.house,bank.referee,bank.program].includes(wallet),'Choose a player wallet.');
         await bank.checkFunds(wallet,Stakes.min,false);
+        const sessions=book.sessions??={};
+        for(const [other,s] of Object.entries(sessions)){
+          if(other!==id&&s.wallet===wallet)forget(book,other);
+        }
+        sessions[id]={name:player,wallet,until:now+SESSION};
         register(book,id,wallet,player,now);
       });
       return {...hillView(b,id),enabled:available};
@@ -217,7 +239,7 @@ function league(store,bank,clock){
     let book=await change(async(b,now)=>{
       if(fresh){
         check(Stakes.valid(body.stake),'Choose 0.01 to 5 SOL with up to four decimal places.');
-        const wallet=prove(body.login,id,now);
+        const {wallet,player}=identity(b,id,body,now);
         freeSeat(b,wallet,id);
         check(wallet!==bank.house&&wallet!==bank.referee&&wallet!==bank.program,'Choose a player wallet.');
         if(action==='bid'){
@@ -225,7 +247,6 @@ function league(store,bank,clock){
           check(b.king.wallet!==wallet&&b.king.owner!==id,'You hold the seat.');
           check(!Object.values(b.rooms).some(r=>r.bid===b.king.id&&['sign','confirm','play'].includes(r.phase)),'Seat battle in progress.',409);
         }
-        const player=name(body.name);
         let target;
         if(action==='challenge'){
           const rival=Object.entries(b.online||{}).find(([,p])=>p.id===body.target&&p.until>now);
@@ -258,12 +279,11 @@ function league(store,bank,clock){
       if(action==='join'){
         check(r.phase==='open'&&i===-1,'Seat unavailable.',409);
         check(body.stake===r.stake,'Match the posted stake or refresh the offer.',409);
-        const wallet=prove(body.login,id,now);
+        const {wallet,player}=identity(b,id,body,now);
         check(wallet!==r.players[0].wallet&&wallet!==bank.house&&wallet!==bank.referee&&wallet!==bank.program,'Use a different wallet from the host.');
         if(r.target)check(r.target.owner===id&&r.target.wallet===wallet,'Only the invited player can accept.',403);
         if(r.bid)check(b.king?.id===r.bid&&b.king.wallet===wallet&&b.king.owner===id,'Only the reigning king can accept.',403);
         freeSeat(b,wallet,id);
-        const player=name(body.name);
         check(player!==r.players[0].name,'Pick a different player name.');
         const guest={name:player,id,wallet};
         await both([r.players[0],guest],r.stake,1);

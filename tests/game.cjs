@@ -230,7 +230,16 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  },null,()=>later.now);
  win.fetch=async(url,{body})=>({ok:true,json:async()=>run(JSON.parse(body),'A')});
  const tick=()=>new Promise(r=>setImmediate(r));
+ const clickPvP=async label=>{
+   const button=Array.from($('actions').querySelectorAll('button')).find(x=>x.textContent===label);
+   assert(button,label+' not available: '+$('hillCard').textContent);
+   button.click();await tick();
+ };
  $('versus').click();await tick();
+ assert.equal(q.state,'lobby');assert($('hillCard').querySelector('.battleboard'));
+ const labels=Array.from($('actions').querySelectorAll('button'),b=>b.textContent);
+ for(const label of ['Free 1v1','Practice','Rules','King of the Hill'])assert(labels.includes(label),label);
+ await clickPvP('King of the Hill');
  assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/KING OF THE HILL/);
  assert.match($('hillCard').textContent,/SOLANA MAINNET/);
  assert.equal($('hillCard').querySelector('.throne .hillBanner').getAttribute('src'),'hill.webp');
@@ -238,11 +247,6 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  assert.doesNotMatch($('hillCard').textContent,/house|3%|winner takes|winner receives|1[.]94 SOL/i);
  assert.doesNotMatch($('hillCard').textContent,/hold time|pot|60:00|0[.]44/i);
  assert.doesNotMatch($('hillCard').textContent,/Play 1 SOL|DEVNET/);
- const clickPvP=async label=>{
-   const button=Array.from($('actions').querySelectorAll('button')).find(x=>x.textContent===label);
-   assert(button,label+' not available: '+$('hillCard').textContent);
-   button.click();await tick();
- };
  const picks=$('hillCard').querySelectorAll('[data-stake]');
  assert.equal(picks.length,8);
  for(const b of Array.from(picks).slice(0,-1)){
@@ -256,7 +260,7 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  assert.match($('hillCard').textContent,/Entry 0[.]1234 SOL/);
  await clickPvP('Rules');assert.match($('hillCard').querySelector('.ruleEnd').textContent,/3%/);
  assert.match($('hillCard').querySelector('.ruleEnd').textContent,/0[.]007404 SOL/);
- await clickPvP('Back to hill');assert.match($('hillCard').textContent,/Entry 0[.]1234 SOL/);
+ await clickPvP('Back to hill');assert($('hillCard').querySelector('.battleboard'));
  console.log('PASS seven sizes, custom entry preview, precision, validation and payout rules');
  const playHill=async()=>{
    await clickPvP('Practice');assert.equal(q.state,'play');
@@ -310,14 +314,15 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  await other();
  win.fetch=async(url,{body})=>{
    const b=JSON.parse(body);
-   if(b.action==='lobby')return {ok:true,json:async()=>({...await run(b,'A'),enabled:true,own:[{id:duel.id}]})};
+   if(b.action==='lobby')return {ok:true,json:async()=>({...await run(b,'A'),enabled:true,own:[{id:duel.id,phase:'play',names:['ALEX','BILL'],terms:status().terms}]})};
    if(b.action==='sync')return {ok:true,json:async()=>({time:later.now})};
    if(b.action==='status')return {ok:true,json:async()=>status()};
    assert(['pitch','swing'].includes(b.action));assert(!('ms' in b||'inputs' in b));
    assert.equal(b.network,'solana:mainnet');act(0,b);
    return {ok:true,json:async()=>({...status(),call:duel.players[0].last})};
  };
- await clickPvP('Hill');await clickPvP('Your match');await clickPvP('Play round');
+ await clickPvP('Hill');assert($('hillCard').querySelector('.battleboard'));
+ await clickPvP('Your match');await clickPvP('Play round');
  for(let j=0;j<6;j++){
    await tick();const scheduled=duel.players[0].pitch;assert(scheduled,'missing pitch '+j);
    later.now=scheduled.start;frame(.01);assert.equal(q.phase,'pitch');

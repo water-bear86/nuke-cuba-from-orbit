@@ -34,7 +34,9 @@ In ranked play the server sends one pitch at a time and scores a swing when it a
 
 ### [Battleboard](https://www.nukecubafromorbit.com/?pvp=board)
 
-Select **Go online** to appear under Rivals with your name and streak. Sign in with your wallet to verify you can cover the minimum stake. No SOL moves at sign-in. Choose **Challenge** to invite one rival, or **Post duel** to open a match to everyone. Private offers appear under Incoming and only the invited player can accept. Offers last five minutes. Select **Go offline** to leave the list. Inactive players disappear after 90 seconds.
+PvP opens directly on the Battleboard. **Connect wallet** signs you in and lists you under Rivals for challenges. Sign-in checks your balance without moving SOL. The session lasts up to 12 hours in this browser. **Sign out** ends it immediately. Inactive players disappear after 90 seconds and return when they reopen the board.
+
+Pick an entry and **Post duel** or **Challenge** a rival. Use **Join** for an open match or **Accept** for an invitation at the posted entry. Only the invited player can accept a private offer. Once matched, review the escrow transaction in your wallet. Play starts automatically when both entries are confirmed. If you dismiss the wallet prompt, use **Approve** to retry.
 
 The server checks the host’s Mainnet balance before listing an offer and checks both wallets at acceptance and before funding. Each wallet must cover the stake, a potential claim fee and the rent reserve. Hosts also need the entry network fee. A balance check does not lock funds. Both players must sign to fund the escrow.
 

@@ -2,7 +2,7 @@
   "name": "orbital-baseball-tests",
   "private": true,
   "scripts": {
-    "test": "node balances.cjs && node battleboard.cjs && node board-ui.cjs && node pvp.cjs && node replays.cjs && node game.cjs"
+    "test": "node balances.cjs && node battleboard.cjs && node session.cjs && node board-ui.cjs && node matched.cjs && node pvp.cjs && node replays.cjs && node game.cjs"
   },
   "devDependencies": {
     "@napi-rs/canvas": "1.2.1",
