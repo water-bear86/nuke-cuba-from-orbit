@@ -8,7 +8,9 @@ const {getTransactionDecoder,getTransactionEncoder}=load('@solana/transactions')
 const {getCompiledTransactionMessageDecoder}=load('@solana/transaction-messages');
 const {handler}=require('../dist/showdown.cjs');
 const {BOOK,empty,reconcile,settle}=require('../dist/crown.cjs');
-const {ENTRY,PRIZE,HOUSE,GENESIS,FEE_ADDRESS,escrow,compile,encode}=require('../dist/transfers.cjs');
+const Stakes=require('../dist/stakes.js');
+const {entry:ENTRY,prize:PRIZE,house:HOUSE}=Stakes.terms(1_000_000_000);
+const {GENESIS,FEE_ADDRESS,escrow,compile,encode}=require('../dist/transfers.cjs');
 const Duel=require('../dist/duel.js');
 const accounts=new Map(),vm=new LiteSVM(),records=new Map();
 function account(id){
@@ -28,7 +30,7 @@ const store={
  async update(k,fn){const value=await fn(await this.read(k));await this.create(k,value);return value}
 };
 const program=account('Program').wallet,loader=account('Loader').wallet;
-const binary=require('node:fs').readFileSync(require('node:path').join(__dirname,'../escrow/target/sbpf-solana-solana/release/orbital_escrow.so'));
+const binary=require('node:fs').readFileSync(require('node:path').join(__dirname,'../escrow/target/sbpfv3-solana-solana/release/orbital_escrow.so'));
 vm.addProgram(program,binary);
 function syncClock(){
  const clock=vm.getClock();clock.unixTimestamp=BigInt(Math.floor(now/1000));vm.setClock(clock);
@@ -71,7 +73,7 @@ const rpc=async(method,params)=>{
 };
 const referee=account('Referee').key.export({format:'der',type:'pkcs8'}).toString('base64');
 const game=handler(store,rpc,()=>now,referee,FEE_ADDRESS,program);
-const call=(id,action,data={})=>game({name:id,action,...data},id);
+const call=(id,action,data={})=>game({name:id,action,...(data.mode==='sol'&&['create','bid','join'].includes(action)?{stake:ENTRY}:{}),...data},id);
 const board=()=>call('Ace','lobby');
 const tick=()=>call('cron','tick');
 const book=()=>records.get(BOOK);
@@ -93,26 +95,33 @@ function signEntry(view,id){
  assert.equal(msg.staticAccounts[ix.accountIndices[0]],view.escrow);
  assert.equal(msg.staticAccounts[ix.accountIndices[4]],FEE_ADDRESS);
  assert.equal(ix.data[0],0);
+ assert.equal(ix.data.length,29);
+ assert.equal(Number(Buffer.from(ix.data).readBigUInt64LE(21)),view.terms.entry);
  const signed={...tx,signatures:{...tx.signatures,[wallet]:sign(null,tx.messageBytes,key)}};
  return {mode:'sol',room:view.id,blockhash:view.fundingId,signed:Buffer.from(getTransactionEncoder().encode(signed)).toString('base64')};
 }
-async function fund(a,b,bid){
+async function fund(a,b,bid,stake=bid?.terms.entry??ENTRY){
  const mode='sol';
- const opened=bid||await call(a,'create',{mode,login:login(a)});
- const room=opened.id,join={mode,room,login:login(b)};
+ const opened=bid||await call(a,'create',{mode,stake,login:login(a)});
+ const room=opened.id,join={mode,room,stake,login:login(b)};
+ assert.deepEqual(opened.terms,Stakes.terms(stake));
+ const mismatch=stake===ENTRY?Stakes.min:ENTRY;
+ await assert.rejects(call(b,'join',{...join,stake:mismatch}),/posted stake/);
  const guest=await call(b,'join',join);
  const host=await call(a,'status',{room});
+ assert.deepEqual(host.terms,guest.terms);assert.deepEqual(host.terms,opened.terms);
  const x=signEntry(host,a),y=signEntry(guest,b);
+ await assert.rejects(call(a,'sign',{...x,stake:mismatch}),/fixed/);
  await assert.rejects(call(a,'sign',y),/Wrong signer/);
  const wrong=Buffer.from(x.signed,'base64');wrong[wrong.length-1]^=1;
  await assert.rejects(call(a,'sign',{...x,signed:wrong.toString('base64')}),/Wrong escrow/);
- const before=balance(a);
+ const before=balance(a),other=balance(b);
  const half=await call(a,'sign',x);assert.equal(half.seed,undefined);
  assert.equal(balance(a),before);assert.equal(rawBalance(host.escrow),0);
  assert.equal((await call(b,'sign',y)).phase,'confirm');
  const play=await call(a,'status',{room});
  assert.equal(play.phase,'play');
- assert.equal(rawBalance(host.escrow),ENTRY*2);assert.equal(balance(a),before-ENTRY-10000);assert.equal(balance('Referee'),0);
+ assert.equal(rawBalance(host.escrow),stake*2);assert.equal(balance(b),other-stake);assert.equal(balance(a),before-stake-10000);assert.equal(balance('Referee'),0);
  return play;
 }
 async function atBat(id,room,round,hits){
@@ -150,8 +159,8 @@ async function collect(id,arg){
  await call(id,'claim',{...arg,signed});
  return call(id,'status',arg);
 }
-async function duel(a,b,winner,bid){
- const v=await fund(a,b,bid),arg={room:v.id,mode:'sol'};
+async function duel(a,b,winner,bid,stake){
+ const v=await fund(a,b,bid,stake),arg={room:v.id,mode:'sol'};
  now+=41000;
  const prior=balance(winner);
  await assert.rejects(call(a,'submit',{...arg,inputs:swings(v,6)}),/require live/);
@@ -163,8 +172,8 @@ async function duel(a,b,winner,bid){
  await assert.rejects(call(winner===a?b:a,'prepareClaim',arg),/Only the winner/);
  const cut=rawBalance(FEE_ADDRESS);
  assert((await collect(winner,arg)).paid);
- assert.equal(balance(winner),prior+PRIZE-10000);
- assert.equal(rawBalance(FEE_ADDRESS),cut+HOUSE);
+ assert.equal(balance(winner),prior+v.terms.prize-10000);
+ assert.equal(rawBalance(FEE_ADDRESS),cut+v.terms.house);
  assert.equal(rawBalance(v.escrow),0);assert.equal(balance('Referee'),0);
  await assert.rejects(call(winner,'prepareClaim',arg),/No open/);
  const count=txCount;await call(a,'status',arg);
@@ -180,12 +189,23 @@ async function duel(a,b,winner,bid){
  const lobby=await board();
  assert.equal(lobby.network,'solana:mainnet');
  assert.deepEqual(lobby.terms,{entry:ENTRY,prize:PRIZE,house:HOUSE});
+ assert.deepEqual(lobby.stakes.presets,[10000000,50000000,100000000,250000000,500000000,1000000000,5000000000]);
+ for(const raw of ['0','0.0099','1e-2','-1','0.12345','5.0001','1.1.1','', ' NaN '])assert.equal(Stakes.parse(raw),null);
+ assert.equal(Stakes.parse('.0123'),12300000);assert.equal(Stakes.parse('0,1234'),123400000);
+ for(let n=Stakes.min;n<=Stakes.max;n+=Stakes.step){
+   assert.equal(Stakes.parse(Stakes.format(n)),n);
+   const {prize,house}=Stakes.terms(n);
+   assert.equal(prize+house,n*2);assert.equal(house*100,n*6);assert(Number.isSafeInteger(prize));
+ }
+ for(const stake of [undefined,null,true,'1',0,-100000,9999999,10000001,1.5,5000100000,Number.MAX_SAFE_INTEGER]){
+   await assert.rejects(call('Ace','create',{mode:'sol',stake,login:login('Ace')}),/Choose/);
+ }
  await assert.rejects(call('Xx','create',{mode:'sol',network:'solana:devnet'}),/Mainnet only/);
  assert.equal(GENESIS,'5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d');
  assert(!('pot' in lobby));
  await assert.rejects(call('Ace','create',{mode:'sol',pot:1}),/fixed/);
  const race=empty();
- const record=(name,loser,t,bid)=>settle(race,{phase:'play',winner:0,id:'game'+race.total,ended:t*60000,bid,
+ const record=(name,loser,t,bid)=>settle(race,{phase:'play',stake:t%2?Stakes.min:Stakes.max,winner:0,id:'game'+race.total,ended:t*60000,bid,
    players:[name,loser].map(n=>({name:n,wallet:n,id:'owner'+n}))});
  record('Ace','Vic',1);record('Ace','Vic',2);record('Ace','Vic',3);
  record('Blue','Pip',4);record('Blue','Pip',5);
@@ -291,7 +311,7 @@ async function duel(a,b,winner,bid){
  assert.equal((await board()).king.name,'ACE');assert.equal(book().total,6);
  assert.equal((await call('Velvet','status',arg)).winner,1);
  console.log('PASS funded sudden death, one buy-in and one payout');
- const delayed=await fund('Jack','Rose'),submission={mode:'sol',room:delayed.id,inputs:Array(6).fill(null)};
+ const delayed=await fund('Jack','Rose',null,123400000),submission={mode:'sol',room:delayed.id,inputs:Array(6).fill(null)};
  now+=28000;await atBat('Jack',delayed.id,0,0);await atBat('Rose',delayed.id,0,0);
  now+=20000;await atBat('Rose',delayed.id,1,0);
  now+=299999;assert.equal((await call('Jack','status',submission)).winner,undefined);
@@ -313,12 +333,14 @@ async function duel(a,b,winner,bid){
    return vm.sendTransaction({...tx,signatures});
  }
  const before=rawBalance(gameRoom.escrow);
+ assert(await send({...gameRoom,stake:Stakes.max},2,'Rose',['Rose','Referee']) instanceof FailedTransactionMetadata);
+ assert.equal(rawBalance(gameRoom.escrow),before);
  assert(await send(gameRoom,3,'Jack',['Jack']) instanceof FailedTransactionMetadata);
  await assert.rejects(send(gameRoom,1,'Jack',['Jack']),/missing signatures/);
  const hijack={...gameRoom,players:[account('Bad'),account('Rose')]};
  assert(await send(hijack,1,'Bad',['Bad','Referee']) instanceof FailedTransactionMetadata);
  assert.equal(rawBalance(gameRoom.escrow),before);
- const poor={id:'d'.repeat(24),players:[account('Jack'),account('Poor')]};
+ const poor={stake:ENTRY,id:'d'.repeat(24),players:[account('Jack'),account('Poor')]};
  await bank.prepare(poor,now);
  const initial=balance('Jack');
  assert(await send(poor,0,'Jack',['Jack','Poor']) instanceof FailedTransactionMetadata);
@@ -326,11 +348,27 @@ async function duel(a,b,winner,bid){
  const fees=rawBalance(FEE_ADDRESS),jack=balance('Jack'),rose=balance('Rose');
  now=gameRoom.refundAt+1000;vm.expireBlockhash();
  const recovery=await require('../escrow/refund.cjs')(gameRoom.escrow,account('Jack').wallet,rpc);
+ assert.equal(recovery.refundLamportsEach,123400000);
  assert.equal(recovery.unsignedTransactionBase64,encode(compile(gameRoom,3,account('Jack').wallet,await bank.latest())));
  const refunded=await collect('Jack',{mode:'sol',room:gameRoom.id});
- assert(refunded.refunded);assert.equal(balance('Jack'),jack+ENTRY-5000);
- assert.equal(balance('Rose'),rose+ENTRY);assert.equal(rawBalance(FEE_ADDRESS),fees);
+ assert(refunded.refunded);assert.equal(balance('Jack'),jack+123400000-5000);
+ assert.equal(balance('Rose'),rose+123400000);assert.equal(rawBalance(FEE_ADDRESS),fees);
  assert.equal(rawBalance(gameRoom.escrow),0);
  assert(await send(gameRoom,2,'Rose',['Rose','Referee']) instanceof FailedTransactionMetadata);
  console.log('PASS immutable build gate, no referee balance, atomic rollback, bad signer, substitution, refund without referee and no double spend');
+ const reign=(await board()).king.id;
+ const offer=await call('Tiny','bid',{mode:'sol',stake:Stakes.min,login:login('Tiny'),reign});
+ assert.equal((await board()).bids[0].terms.entry,Stakes.min);
+ await duel('Tiny','Ace','Tiny',offer);
+ let n=0;
+ for(const stake of [...Stakes.presets,123400000,4999900000]){
+   const offered=await call('Gator','create',{mode:'sol',login:login('Gator'),stake});
+   const list=(await board()).open.find(o=>o.id===offered.id);
+   assert.equal(list.terms.entry,stake);assert.equal(list.terms.prize,stake*194/100);
+   await duel('Gator','Crow','Crow',offered);
+   assert.equal(book().streaks[account('Crow').wallet].streak,++n);
+ }
+ assert.equal((await board()).king.streak,n);
+ assert.equal(book().house,rawBalance(FEE_ADDRESS));
+ console.log('PASS all 49,901 sizes, matching bids, host and guest payouts, stake substitution, custom refunds and equal streak credit');
 })().catch(e=>{console.error(e);process.exitCode=1});

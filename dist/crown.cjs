@@ -1,8 +1,9 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
-const {ENTRY,PRIZE,HOUSE,check,prove}=require('./transfers.cjs');
+const Stakes=require('./stakes.js');
+const {check,prove}=require('./transfers.cjs');
 const {name,start,playPitch,forfeit,summary,TURN,DAY}=require('./rounds.cjs');
-const BOOK='crown-escrow-v1',uid=()=>randomBytes(12).toString('hex');
+const BOOK='crown-escrow-v2',uid=()=>randomBytes(12).toString('hex');
 function empty(){
   return {at:0,house:0,king:null,streaks:{},rooms:{},events:[],total:0};
 }
@@ -40,7 +41,7 @@ function settle(book,r){
   r.took=king?.wallet!==leader.wallet&&w.wallet===leader.wallet;
   r.crowned=king?.wallet!==leader.wallet?leader.name:null;
   r.streak=streak;
-  notify(book,{at,kind:r.took?'take':'win',name:w.name,amount:PRIZE,match:r.id});
+  notify(book,{at,kind:r.took?'take':'win',name:w.name,amount:Stakes.terms(r.stake).prize,match:r.id});
 }
 function reconcile(book,now){
   now=Math.max(now,book.at);
@@ -52,7 +53,8 @@ function reconcile(book,now){
   book.at=now;
   for(const r of rooms){
     if(r.phase==='play'&&now>=r.refundAt){r.phase='expired';r.ended=r.refundAt;r.expires=now+3*DAY}
-    if(r.phase==='play'||r.funding?.wire||r.payout)continue;
+    // Keep unclaimed funds reachable from Receipts until either exit finalizes.
+    if(r.phase==='play'||r.funding?.wire||r.payout||r.deposit&&!r.paid&&!r.refunded)continue;
     if(r.expires<=now){
       if(['final','expired','closed'].includes(r.phase))delete book.rooms[r.id];
       else{r.phase='closed';r.expires=now+TURN;delete r.funding}
@@ -65,8 +67,8 @@ function hillView(book,id){
   const mine=king?.owner===id;
   const rooms=Object.values(book.rooms);
   const own=rooms.filter(r=>r.phase!=='closed'&&r.players.some(p=>p.id===id));
-  const show=r=>({id:r.id,phase:r.phase,bid:!!r.bid,names:r.players.map(p=>p.name),expires:r.expires});
-  return {time:at,total,network:'solana:mainnet',terms:{entry:ENTRY,prize:PRIZE,house:HOUSE},king:king&&{id:king.id,name:king.name,mine,since:king.since,
+  const show=r=>({id:r.id,terms:Stakes.terms(r.stake),phase:r.phase,bid:!!r.bid,names:r.players.map(p=>p.name),expires:r.expires});
+  return {time:at,total,network:'solana:mainnet',terms:Stakes.terms(Stakes.defaultEntry),stakes:{presets:Stakes.presets,min:Stakes.min,max:Stakes.max,step:Stakes.step},king:king&&{id:king.id,name:king.name,mine,since:king.since,
       streak:book.streaks[king.wallet].streak},
     leaders:ranking.slice(0,5).map(w=>({name:w.name,streak:w.streak,king:king?.wallet===w.wallet})),
     own:own.filter(r=>!['final','expired'].includes(r.phase)).map(show),
@@ -78,7 +80,7 @@ function view(book,r,id,bank){
   const data=summary(r,id,book.at);
   const {seat}=data;
   const funding=r.funding;
-  return {...data,phase:r.phase,bid:!!r.bid,king:book.king?.name,took:r.took,crowned:r.crowned,streak:r.streak,
+  return {...data,terms:Stakes.terms(r.stake),phase:r.phase,bid:!!r.bid,king:book.king?.name,took:r.took,crowned:r.crowned,streak:r.streak,
     canAccept:!!(r.bid&&book.king?.owner===id&&r.bid===book.king.id),
     signed:!!funding?.sigs[seat],payment:r.deposit,paid:r.paid,refunded:r.refunded,
     escrow:r.escrow,refundAt:r.refundAt,claimPending:!!r.payout,
@@ -87,8 +89,9 @@ function view(book,r,id,bank){
     fundingId:funding?.hash.blockhash};
 }
 function verifyOp(body){
-  for(const key of ['price','entry','amount','stake','fee','house','pot','prize','payout','winner','wallet'])
+  for(const key of ['price','entry','amount','terms','fee','house','pot','prize','payout','winner','wallet'])
     check(!Object.hasOwn(body,key),'Match terms are fixed.');
+  if(!['create','bid','join'].includes(body.action))check(!Object.hasOwn(body,'stake'),'Match terms are fixed.');
 }
 function find(book,code){
   check(typeof code==='string'&&/^[0-9a-f]{24}$/.test(code)&&book.rooms[code],'Challenge not found.',404);
@@ -124,7 +127,7 @@ function league(store,bank,clock){
             delete r.payout;
             if(status==='paid'){
               if(tx.op===3)r.refunded=tx.sig;
-              else{r.paid=tx.sig;b.house+=HOUSE}
+              else{r.paid=tx.sig;b.house+=Stakes.terms(r.stake).house}
               r.expires=now+3*DAY;
             }
             return;
@@ -152,7 +155,7 @@ function league(store,bank,clock){
       if(!current)return {...hillView({...empty(),at:clock()},id),enabled:!!bank};
       check(!bank||current.referee===bank.referee&&current.program===bank.program&&current.houseAddress===bank.house,'Escrow configuration mismatch.',503);
       const now=clock();
-      const due=Object.values(current.rooms).some(r=>r.phase==='play'?r.refundAt<=now||r.deadline&&r.deadline<=now:r.phase!=='confirm'&&r.expires<=now);
+      const due=Object.values(current.rooms).some(r=>r.phase==='play'?r.refundAt<=now||r.deadline&&r.deadline<=now:r.phase!=='confirm'&&(!r.deposit||r.paid||r.refunded)&&r.expires<=now);
       let book=due?await change():{...current,at:Math.max(current.at,now)};
       if(action==='tick'&&bank)book=await drain(book);
       return {...hillView(book,id),enabled:!!bank};
@@ -161,6 +164,7 @@ function league(store,bank,clock){
     let offer;
     let book=await change(async(b,now)=>{
       if(fresh){
+        check(Stakes.valid(body.stake),'Choose 0.01 to 5 SOL with up to four decimal places.');
         const wallet=prove(body.login,id,now);
         await bank.ready(b);
         freeSeat(b,wallet,id);
@@ -171,7 +175,7 @@ function league(store,bank,clock){
           check(!Object.values(b.rooms).some(r=>r.bid===b.king.id&&['sign','confirm','play'].includes(r.phase)),'Seat battle in progress.',409);
         }
         const bid=action==='bid'?b.king.id:null;
-        b.rooms[roomId]={id:roomId,mode:'sol',phase:'open',bid,round:0,
+        b.rooms[roomId]={id:roomId,mode:'sol',phase:'open',bid,stake:body.stake,round:0,
           expires:now+TURN,players:[{name:name(body.name),id,wallet}]};
         return;
       }
@@ -189,6 +193,7 @@ function league(store,bank,clock){
       }
       if(action==='join'){
         check(r.phase==='open'&&i===-1,'Seat unavailable.',409);
+        check(body.stake===r.stake,'Match the posted stake or refresh the offer.',409);
         const wallet=prove(body.login,id,now);
         check(wallet!==r.players[0].wallet&&wallet!==bank.house&&wallet!==bank.referee&&wallet!==bank.program,'Use a different wallet from the host.');
         if(r.bid)check(b.king?.id===r.bid&&b.king.wallet===wallet&&b.king.owner===id,'Only the reigning king can accept.',403);

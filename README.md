@@ -14,7 +14,7 @@ An unofficial, fan-made parody.
 
 Pick a bat. The first pitch waits for you. Tap, click or press **Space** when the ring turns green. Let wide pitches go.
 
-Toly Cam cuts in automatically after hits, catches and strikeouts. Tap **Skip** or press **Space** to get straight to the next pitch. For the full replay, press **R** or choose **Instant replay** on the pause or final score screen.
+Toly Cam picks occasional highlights at random. A short broadcast graphic opens each replay. Tap **Skip** or press **Space** to get straight to the next pitch. For the full replay, press **R** or choose **Instant replay** on the pause or final score screen.
 
 Every bat has its own sound on contact. Press **M** or tap the speaker to mute or unmute. Pause to adjust the game volume. It starts at 30% and your browser remembers your setting.
 
@@ -27,40 +27,40 @@ Two bats are ready to go. Career points unlock four more. Your browser remembers
 Open [PvP](https://www.nukecubafromorbit.com/?pvp=1). Both players get the same six pitches and a wooden bat. Uncaught hits count in feet. If the scores match, both sides get one identical extra pitch at a time until someone wins. No extra entry, no inning limit and no split prize.
 
 - **Free 1v1** lets you bat first and share a link with a friend for 24 hours. Return through **Last duel** in the same browser.
-- **Ranked 1v1** uses Solana Mainnet only. Each player approves 1 SOL in a single shared transaction. The host pays the entry network fee. Offers expire after five minutes. An ignored offer costs nothing.
+- **Ranked 1v1** uses Solana Mainnet only. The host sets the entry and the opponent matches it. Choose 0.01, 0.05, 0.1, 0.25, 0.5, 1 or 5 SOL, or enter a custom amount from 0.01 to 5 SOL with up to four decimal places. The lobby shows the entry. Both players see the winner payout before approving the escrow deposit. The host pays the entry network fee. Offers expire after five minutes. An ignored offer costs nothing.
 - **Practice** lets you try the pitches solo. Free games and practice leave ranked streaks and career points alone.
 
 In ranked play the server sends one pitch at a time and scores a swing when it arrives. Network latency affects the timing. Once a player finishes an inning, the opponent has five minutes to finish or forfeit. For a free invitation this clock starts when the guest joins. Equal scores go to sudden death for as long as the match is active.
 
 ### King of the Hill
 
-| Per completed match | SOL | Share of both entries |
+| Example at 1 SOL each | SOL | Share of both entries |
 | --- | ---: | ---: |
 | Winner | 1.94 | 97% |
 | House | 0.06 | 3% |
 | Loser | 0 | 0% |
 
-The longest active winning streak holds the crown. Each ranked win adds one. Losing or forfeiting resets your streak to zero. When players have the same streak, whoever reached it first leads. Extra pitches cost nothing and count toward a single result.
+The longest active winning streak holds the crown. Each ranked win adds one, regardless of stake. Losing or forfeiting resets your streak to zero. When players have the same streak, whoever reached it first leads. Extra pitches cost nothing and count toward a single result.
 
-**Challenge king** invites the current king to play for the same fixed entry. The king can accept, decline or sit out. Beating the king ends their streak. Whoever has the longest surviving streak gets the crown, including a player who sat out that match.
+**Challenge king** invites the current king to play at the challenger’s chosen price. The king cannot change it. The king can accept, decline or sit out. Beating the king ends their streak. Whoever has the longest surviving streak gets the crown, including a player who sat out that match.
 
 The crown is for bragging rights. Your streak holds while you sit out, however long that takes. Only losing or forfeiting a ranked game breaks it. Each match pays the winner directly after the 3% house fee.
 
 ### Player-funded escrow
 
-Ranked entries stay closed until a verified Mainnet program and result signer are configured. Free 1v1 and practice remain open. The [program](escrow/src/lib.rs) has been exercised locally in LiteSVM. It has not been independently audited.
+The [immutable Mainnet program](https://explorer.solana.com/address/77BX7ZKtBoeBmecYFcJq1HmEdoQGA3J8AmsLqqVw7P6M) runs sBPF v3. Ranked entries close if the configured program fails verification or the result signer is missing. Free 1v1 and practice remain open. The [escrow source](escrow/src/lib.rs) was tested locally in LiteSVM. It has not been independently audited. The deployed binary is 11,784 bytes with SHA-256 `bae9b05bf1ae5d9cf74e3cec9daa895087ad20410528f83665be2467a5c8682a`.
 
-Both players sign the same entry transaction. It locks exactly 1 SOL each in a separate program-owned account for the match. The host pays the entry network fee. The referee needs no SOL and has no withdrawal instruction. The game server still decides who won. A dishonest referee could favor either player or withhold a result. Server timing cannot prevent automated swings or collusion.
+Both players sign the same entry transaction. It locks the same chosen stake from each player in a separate program-owned account. The amount is part of the signed transaction, the account address derivation and the on-chain record. The host pays the entry network fee. The referee needs no SOL and has no withdrawal instruction. The game server still decides who won. A dishonest referee could favor either player or withhold a result. Server timing cannot prevent automated swings or collusion.
 
-The winner signs **Claim 1.94 SOL** and pays the network fee. The program checks the referee and winning player signatures, pays only the winning wallet and sends the 0.06 SOL house share in the same transaction. A claim must land before the displayed deadline, set to 24 hours from matchup. Keep your browser session to resume, see receipts or answer bids. Addresses and receipts are public.
+The winner signs **Claim** and pays the network fee. The program checks the referee and winning player signatures, pays only the winning wallet and sends the house share of 3% of the combined entries in the same transaction. A claim must land before the displayed deadline, set to 24 hours from matchup. Keep your browser session to resume, see receipts or answer bids. Addresses and receipts are public.
 
-After the deadline, unclaimed escrow can only return 1 SOL to each player. No house fee applies. This also covers an interrupted game. A recorded win still counts for the crown. Choose **Refund both** from the result screen. The caller pays the network fee. If the site is unavailable, find the escrow address in the entry transaction and run the following with the dependencies installed.
+After the deadline, unclaimed escrow can only return the original entry to each player. No house fee applies. This also covers an interrupted game. A recorded win still counts for the crown. Choose **Refund both** from the result screen. The caller pays the network fee. If the site is unavailable, find the escrow address in the entry transaction and run the following with the dependencies installed.
 
 ```sh
 node escrow/refund.cjs ESCROW_ADDRESS YOUR_PLAYER_ADDRESS
 ```
 
-This builds an unsigned Mainnet transaction from the escrow account itself. Verify the two original recipients, then sign and send the base64 transaction with a compatible wallet before its blockhash expires. The command takes public addresses only. Re-run it for a fresh blockhash. The program allows anyone to trigger this fixed refund after expiry.
+This builds an unsigned Mainnet transaction from the escrow account itself. Verify the two original recipients, then sign and send the base64 transaction with a compatible wallet before its blockhash expires. The command takes public addresses only. Re-run it for a fresh blockhash. The program allows anyone to trigger this refund after expiry.
 
 ## Run locally
 

@@ -18,12 +18,12 @@ const HOUSE: Address = Address::new_from_array([
     1, 187, 15, 234, 184, 51, 0, 80, 61, 69, 4, 203, 138, 93, 159, 114, 194, 222, 1, 107, 246, 144,
     217, 42, 126, 164, 222, 237, 34, 88, 65, 147,
 ]);
-const STAKE: u64 = 1_000_000_000;
-const CUT: u64 = 60_000_000;
-const PRIZE: u64 = 2 * STAKE - CUT;
-const SIZE: usize = 120;
+const MIN_ENTRY: u64 = 10_000_000;
+const MAX_ENTRY: u64 = 5_000_000_000;
+const STEP: u64 = 100_000;
+const SIZE: usize = 128;
 
-fn deposit(p: &AccountView, pot: &AccountView) -> ProgramResult {
+fn deposit(p: &AccountView, pot: &AccountView, stake: u64) -> ProgramResult {
     if !p.is_signer() {
         return Err(E::MissingRequiredSignature);
     }
@@ -32,7 +32,7 @@ fn deposit(p: &AccountView, pot: &AccountView) -> ProgramResult {
     }
     let mut bytes = [0u8; 12];
     bytes[..4].copy_from_slice(&2u32.to_le_bytes());
-    bytes[4..].copy_from_slice(&STAKE.to_le_bytes());
+    bytes[4..].copy_from_slice(&stake.to_le_bytes());
     invoke(
         &Ix {
             program_id: &system::ID,
@@ -78,16 +78,26 @@ fn credit(p: &mut AccountView, amount: u64) -> ProgramResult {
     Ok(())
 }
 
-// instruction: action | match id (12) | refund unix seconds (8 LE)
-// The two signatures bind both players, the referee and the exact expiry.
+// instruction: action | match id (12) | refund unix seconds (8 LE) | stake in lamports (8 LE)
+// The two signatures bind both players, the referee, the exact expiry and the stake.
 fn process_instruction(
     program: &Address,
     accounts: &mut [AccountView],
     data: &[u8],
 ) -> ProgramResult {
-    if data.len() != 21 || data[0] > 3 {
+    if data.len() != 29 || data[0] > 3 {
         return Err(E::InvalidInstructionData);
     }
+    let mut amount = [0; 8];
+    amount.copy_from_slice(&data[21..29]);
+    let stake = u64::from_le_bytes(amount);
+    if !(MIN_ENTRY..=MAX_ENTRY).contains(&stake) || stake % STEP != 0 {
+        return Err(E::InvalidArgument);
+    }
+    let total = stake.checked_mul(2).ok_or(E::ArithmeticOverflow)?;
+    // The entry increment guarantees that the split is exact in lamports.
+    let cut = (total / 100).checked_mul(3).ok_or(E::ArithmeticOverflow)?;
+    let prize = total.checked_sub(cut).ok_or(E::ArithmeticOverflow)?;
     let [pot, a, b, judge, house, sys] = accounts else {
         return Err(E::NotEnoughAccountKeys);
     };
@@ -119,7 +129,7 @@ fn process_instruction(
         }
     }
     let mut time = [0; 8];
-    time.copy_from_slice(&data[13..]);
+    time.copy_from_slice(&data[13..21]);
     let expiry = i64::from_le_bytes(time);
     let now = Clock::get()?.unix_timestamp;
     let (expected, bump) = Address::try_find_program_address(
@@ -137,11 +147,11 @@ fn process_instruction(
         return Err(E::InvalidSeeds);
     }
     let mut record = [0u8; SIZE];
-    record[..4].copy_from_slice(b"NCF1");
-    record[4..24].copy_from_slice(&data[1..]);
-    record[24..56].copy_from_slice(a.address().as_ref());
-    record[56..88].copy_from_slice(b.address().as_ref());
-    record[88..].copy_from_slice(judge.address().as_ref());
+    record[..4].copy_from_slice(b"NCF2");
+    record[4..32].copy_from_slice(&data[1..]);
+    record[32..64].copy_from_slice(a.address().as_ref());
+    record[64..96].copy_from_slice(b.address().as_ref());
+    record[96..].copy_from_slice(judge.address().as_ref());
     if data[0] == 0 {
         if !pot.owned_by(&system::ID) || !pot.is_data_empty() {
             return Err(E::AccountAlreadyInitialized);
@@ -150,8 +160,8 @@ fn process_instruction(
         if !(85800..=87000).contains(&window) {
             return Err(E::InvalidArgument);
         }
-        deposit(a, pot)?;
-        deposit(b, pot)?;
+        deposit(a, pot, stake)?;
+        deposit(b, pot, stake)?;
         initialize(
             pot,
             program,
@@ -172,14 +182,14 @@ fn process_instruction(
     }
     let extra = pot
         .lamports()
-        .checked_sub(2 * STAKE)
+        .checked_sub(total)
         .ok_or(E::InsufficientFunds)?;
     if data[0] == 3 {
         if now < expiry {
             return Err(E::InvalidArgument);
         }
-        credit(a, STAKE)?;
-        credit(b, STAKE)?;
+        credit(a, stake)?;
+        credit(b, stake)?;
     } else {
         if now >= expiry || !house.is_writable() {
             return Err(E::InvalidArgument);
@@ -188,8 +198,8 @@ fn process_instruction(
         if !judge.is_signer() || !winner.is_signer() {
             return Err(E::MissingRequiredSignature);
         }
-        credit(winner, PRIZE)?;
-        credit(house, CUT)?;
+        credit(winner, prize)?;
+        credit(house, cut)?;
     }
     if extra > 0 {
         credit(a, extra)?

@@ -7,7 +7,7 @@ const {compileTransaction,getTransactionEncoder,getTransactionDecoder}=require('
 const {createTransactionMessage,setTransactionMessageFeePayer,setTransactionMessageLifetimeUsingBlockhash,appendTransactionMessageInstructions}=require('@solana/transaction-messages');
 const bs58=require('bs58').default;
 
-const ENTRY=1_000_000_000,HOUSE=ENTRY*2*3/100,PRIZE=ENTRY*2-HOUSE;
+const Stakes=require('./stakes.js');
 const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const SYSTEM='11111111111111111111111111111111';
 function check(ok,message,status=400){if(!ok)throw Object.assign(new Error(message),{status})}
@@ -35,7 +35,7 @@ async function rpc(method,params){
   return json.result;
 }
 const FEE_ADDRESS='7kr6QQYM4aTQNindD5XwEGYpUS3cv5UyUx22ReYen9Q';
-const BINARY='1879173bffbf0fd6294ef33d03e262c20b29beb177fe117cd99bdc8c878763a0';
+const BINARY='bae9b05bf1ae5d9cf74e3cec9daa895087ad20410528f83665be2467a5c8682a';
 const LOADER='BPFLoaderUpgradeab1e11111111111111111111111';
 const encode=tx=>Buffer.from(getTransactionEncoder().encode(tx)).toString('base64');
 async function verifyProgram(request,program){
@@ -50,15 +50,17 @@ async function verifyProgram(request,program){
   const info=await load(program,2);
   const data=await load(bs58.encode(info.subarray(4,36)),3);
   // Loader v3 reserves the entire 45-byte metadata header even after finalization.
-  const end=45+12904;
+  const end=45+11784;
   check(data[12]===0&&data.length>=end&&!data.subarray(end).some(Boolean)&&
     createHash('sha256').update(data.subarray(45,end)).digest('hex')===BINARY,
     'Escrow is upgradable or does not match the reviewed build.',503);
 }
 function identity(room){
-  const id=Buffer.alloc(20);
+  const id=Buffer.alloc(28);
   check(/^[a-f0-9]{24}$/.test(room.id)&&Number.isSafeInteger(room.refundAt),'Invalid match.');
   id.write(room.id,0,'hex');id.writeBigInt64LE(BigInt(Math.floor(room.refundAt/1000)),12);
+  check(Stakes.valid(room.stake),'Invalid entry.');
+  id.writeBigUInt64LE(BigInt(room.stake),20);
   return id;
 }
 async function derive(room){
@@ -149,4 +151,4 @@ function escrow(request=rpc,key,house,program){
   }
   return {referee,program,house,ready,latest,height,prepare,authorize,advance,offer,claim,entry:r=>encode(deposit(r))};
 }
-module.exports={ENTRY,PRIZE,HOUSE,GENESIS,FEE_ADDRESS,check,prove,escrow,rpc,verifyProgram,derive,encode,compile};
+module.exports={GENESIS,FEE_ADDRESS,check,prove,escrow,rpc,verifyProgram,derive,encode,compile};
