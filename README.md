@@ -72,6 +72,20 @@ node escrow/refund.cjs ESCROW_ADDRESS YOUR_PLAYER_ADDRESS
 
 This builds an unsigned Mainnet transaction from the escrow account itself. Verify the two original recipients, then sign and send the base64 transaction with a compatible wallet before its blockhash expires. The command takes public addresses only. Re-run it for a fresh blockhash. The program allows anyone to trigger this refund after expiry.
 
+The [Lean escrow](escrow/lean/) is a separate local implementation compiled to sBPF v3. Its 47 signed LiteSVM comparison cases use the same transactions as the pinned Rust program. Production continues to use Rust.
+
+## Proof of Bunt
+
+<img src="proofs/examples/walkoff.svg" alt="Proof of Bunt trophy for Fudel's 24-foot overtime single" width="320">
+
+Three homers apiece. Fudel wins on a 24-foot bunt. Verify [the recorded match](proofs/examples/walkoff.json) offline.
+
+```sh
+node scripts/check-result.cjs proofs/examples/walkoff.json cac315d4ac826c0edcd17a72efa9a29a6c0393b4f2e254ae567def61828fe1b6
+```
+
+The scorer replays the pitches to count successful bunt singles for each player and identify their first one. A miss, a catch or a partial turn earns nothing. If the winner has a qualifying bunt, their trophy gets the **Proof of Bunt** ribbon and name. This does not affect scoring, escrow or mint eligibility. [Lean checks](proofs/Bunts.lean) cover the tally and first hit, with 264 examples compared against Rust.
+
 ## Final Call
 
 <img src="proofs/examples/overtime.svg" alt="Sample trophy from a free match decided in overtime" width="320">
@@ -135,6 +149,8 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 Open [localhost:8000](http://localhost:8000/).
 
 For online play, deploy `dist/` as the Vercel project root with no framework preset. Connect a private Blob store to the project, which supplies `BLOB_READ_WRITE_TOKEN` to `api/pvp.js`. Keep this variable on the server. For local multiplayer development, use `vercel dev` inside `dist/` with a separate private test store.
+
+The game and verifier use Vercel Web Analytics for page views. The analytics hook sends the page path without query strings or fragments, keeping duel links and replay data out of the page URL.
 
 The production function needs `PVP_ESCROW_PROGRAM` for an immutable loader-v3 program matching the pinned build, `PVP_HOUSE_ADDRESS` set to `7kr6QQYM4aTQNindD5XwEGYpUS3cv5UyUx22ReYen9Q`, and an isolated, unfunded Ed25519 result key in `PVP_REFEREE_KEY` (server-only base64 PKCS#8 DER). Never use a player or house key. Preview deployments ignore these settings. `PVP_MAINNET_RPC` optionally selects an HTTPS endpoint. The server checks genesis, upgrade authority and executable bytes before opening entries. The ledger binds the program, referee and house. Leave these identities stable while matches are active.
 
