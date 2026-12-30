@@ -7,6 +7,7 @@ const {compileTransaction,getTransactionEncoder,getTransactionDecoder}=require('
 const {createTransactionMessage,setTransactionMessageFeePayer,setTransactionMessageLifetimeUsingBlockhash,appendTransactionMessageInstructions}=require('@solana/transaction-messages');
 const bs58=require('bs58').default;
 
+const turns=require('./turn-proof.cjs');
 const Stakes=require('./stakes.js');
 const Orbital=require('./orbital.js');
 const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
@@ -93,7 +94,7 @@ async function derive(room){
   const [key]=await getProgramDerivedAddress({programAddress:address(room.program),seeds});
   return key;
 }
-function compile(room,op,payer,hash){
+function compile(room,op,payer,hash,{replay=false}={}){
   const role=AccountRole,settle=op===1||op===2;
   const meta=(key,role)=>({address:address(key),role});
   const accounts=[meta(room.escrow,role.WRITABLE),
@@ -103,10 +104,24 @@ function compile(room,op,payer,hash){
   let msg=setTransactionMessageFeePayer(address(payer),createTransactionMessage({version:'legacy'}));
   msg=setTransactionMessageLifetimeUsingBlockhash(hash,msg);
   const data=Buffer.concat([Buffer.from([op]),identity(room)]);
-  return compileTransaction(appendTransactionMessageInstructions([{programAddress:address(room.program),accounts,data}],msg));
+  const instructions=[{programAddress:address(room.program),accounts,data}];
+  if(room.scoring===3&&op===0)instructions.push(turns.memoIx(turns.fundingMemo(room)));
+  if(room.scoring===3&&settle){
+    const {receipt}=Orbital.call('league.summary',{room,id:'',now:0});
+    const evidence=turns.evidence(room,receipt);
+    check(op===receipt.winner+1,'Result differs from the signed game.',409);
+    instructions.push(turns.memoIx(turns.resultMemo(evidence)));
+    if(replay){
+      check(!receipt.forfeit&&receipt.rounds.length<=64,'Invalid replay length.');
+      instructions.push(require('./mainnet-replay.cjs').instruction(receipt.rounds));
+    }
+  }
+  const tx=compileTransaction(appendTransactionMessageInstructions(instructions,msg));
+  check(getTransactionEncoder().encode(tx).length<=1232,'Game data exceeds the transaction limit.');
+  return tx;
 }
 function signature(expected,wire,who){
-  check(typeof wire==='string'&&wire.length<1400,'Invalid transaction.');
+  check(typeof wire==='string'&&wire.length<=1644,'Invalid transaction.');
   let tx;
   try{tx=getTransactionDecoder().decode(Buffer.from(wire,'base64'))}catch{check(false,'Malformed transaction.')}
   check(Buffer.from(tx.messageBytes).equals(Buffer.from(expected.messageBytes)),'Wrong escrow transaction.',403);
@@ -174,16 +189,25 @@ function escrow(request=rpc,key,house,program){
   }
   async function offer(r,i,now){
     const op=result(r,i,now),hash=await latest();
-    const tx=compile(r,op,r.players[i].wallet,hash);
+    let replay=false;
+    if(op!==3&&r.scoring===3&&!r.forfeit&&r.played?.length<=64){
+      const {receipt}=Orbital.call('league.summary',{room:r,id:'',now:0});
+      const {mainnetReplay}=require('./mainnet-replay.cjs');
+      // A failed comparison is a hard stop. An unavailable read-only verifier
+      // must never trap a winner's funds inside the original escrow.
+      try{await mainnetReplay(receipt,turns.digest(receipt),request);replay=true}
+      catch(e){if(e.status!==503&&!['TimeoutError','AbortError','TypeError','SyntaxError'].includes(e.name))throw e}
+    }
+    const tx=compile(r,op,r.players[i].wallet,hash,{replay});
     const signatures={...tx.signatures};
     if(op!==3)signatures[referee]=sign(null,tx.messageBytes,secret);
-    return {op,hash,wire:encode({...tx,signatures})};
+    return {op,hash,replay,wire:encode({...tx,signatures})};
   }
   function claim(r,i,now,wire){
     const op=result(r,i,now),offer=r.offers?.[i];
     check(offer&&op===offer.op,'Refresh the settlement.',409);
     const who=r.players[i].wallet;
-    const tx=compile(r,op,who,offer.hash);
+    const tx=compile(r,op,who,offer.hash,{replay:offer.replay===true});
     const sig=signature(tx,wire,who);
     const signatures={[who]:sig};
     if(op!==3)signatures[referee]=sign(null,tx.messageBytes,secret);

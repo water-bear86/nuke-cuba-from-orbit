@@ -51,7 +51,7 @@ function exhibition(ix){
 }
 async function mainnetReplay(receipt,digest,request=rpc){
   const demo=digest===example.digest;
-  check((demo||receipt.scoring===3)&&receipt.mode==='free'&&!receipt.forfeit&&receipt.rounds.length<=96,
+  check((demo||receipt.scoring===3)&&['sol','free'].includes(receipt.mode)&&!receipt.forfeit&&receipt.rounds.length<=96,
     'This transcript uses local replay only.',422);
   const expected=call('game.score_v3',{rounds:receipt.rounds});
   const ix=instruction(receipt.rounds);

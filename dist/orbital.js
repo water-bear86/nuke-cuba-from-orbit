@@ -37,7 +37,7 @@
   async function boot(){
     window.Orbital=await loadEngine();
     // Ordered classic scripts share browser lexical bindings. Fetch them in parallel.
-    const bundle=['ballgame','rack','duel','stakes','battleboard','challenges','sound','receipts','game'];
+    const bundle=['ballgame','rack','duel','stakes','battleboard','turn-key','challenges','sound','receipts','game'];
     await Promise.all(bundle.map(name=>new Promise((resolve,reject)=>{
       const tag=document.createElement('script');
       tag.async=false;tag.src=name+'.js';tag.onload=resolve;tag.onerror=reject;

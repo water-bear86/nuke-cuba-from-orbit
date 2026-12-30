@@ -107,6 +107,21 @@ const offline=()=>{throw Error('Unexpected request')};
       if(!mismatch)assert.equal($('explorer').href,'https://explorer.solana.com/tx/'+result.signature);
     });
   }
+  const ranked={...demo.receipt,mode:'sol',scoring:3},key=hash(ranked);
+  for(const paid of [true,false]){
+    const data={digest:key,winnerSeat:0,scores:result.scores,
+      funding:'3'.repeat(88),fundingSlot:100,payout:paid?'4'.repeat(88):null,
+      payoutSlot:paid?101:null,onChainReplay:paid?replayApi.program:null};
+    await page('?proof='+key,async url=>Response.json(url.includes('?proof=')?{receipt:ranked,digest:key}:
+      url.includes('?ranked=')?data:{...result,digest:key,kind:'simulation'}),async({$,state})=>{
+      for(let i=0;i<50&&$('settlement').hidden;i++)await new Promise(r=>setTimeout(r,5));
+      assert.equal(state(),'pass');
+      assert.equal($('rankedEvidence').hidden,false);
+      assert.equal($('settlement').hidden,false);
+      assert.equal($('settlement').href,'https://explorer.solana.com/tx/'+(data.payout||data.funding));
+      assert.match($('authStatus').textContent,paid?/Payout finalized/:/No verified payout/);
+    });
+  }
   await page('',offline,async({w,$,state,wait})=>{
     assert.equal(state(),'empty');
     async function upload(file){

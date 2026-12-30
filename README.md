@@ -14,9 +14,25 @@ An unofficial, fan-made parody.
 
 [Check the 24-foot walk-off](https://www.nukecubafromorbit.com/verify.html?proof=cac315d4ac826c0edcd17a72efa9a29a6c0393b4f2e254ae567def61828fe1b6) · [Finalized Mainnet transaction](https://explorer.solana.com/tx/3McQXPjM4Z9Ys1cH6ZoFykcrq5EdRB6mXxT3LMwFNVbYGsCBhhPR84KyrpearwH7kXKrAuCgTCYQY9PF4pDVrSwc)
 
-The [Lean replay program](escrow/lean/Verifier.lean) scored the exhibition 1,449 to 1,425 on Solana. On new free duels, **Check result** runs the Rust engine locally and compares it with a read-only simulation of the Mainnet program. Only the exhibition has a recorded transaction. Ordinary checks need no signature and spend no SOL. The program checks scoring from recorded inputs. It cannot establish when someone swung or who controlled the client.
+The [Lean replay program](escrow/lean/Verifier.lean) scored the exhibition 1,449 to 1,425 on Solana. **Check result** runs Rust locally. For archived V3 free and ranked duels decided on distance in up to 96 rounds, it also compares both totals with a read-only Mainnet simulation. Checking a score costs no SOL and creates no transaction. Forfeits, longer games, solo, practice, legacy matches and uploaded files use local scoring.
 
-Paid matches still settle through the original immutable Rust escrow. Forfeits, games longer than 96 rounds, solo games, practice, legacy matches and uploaded files use local scoring. See [build and verification details](escrow/lean/README.md).
+### Ranked V3
+
+1. Both wallets sign a funding transaction whose memo binds the match ID, both public turn keys and a SHA-256 commitment to the secret that determines every round’s pitches, including overtime.
+2. Your browser signs each move for a specific match, round and pitch without another wallet prompt. It stores a separate, non-exportable Ed25519 key per wallet in IndexedDB. **Keep using the same browser and keep its site data until the match ends.** Losing that key can prevent you from playing your remaining turns.
+3. At the end, **Signed turns** publishes the secret, signed moves, server timestamps and funding signature alongside the receipt. Anyone can reconstruct the pitch schedule and check the score. The commitment fixes the schedule in advance. The server still chooses the original secret, measures timing and calls forfeits. Signatures cannot establish who physically pressed a key.
+4. When the winner claims, the payout memo commits to the receipt and signed evidence. For a decisive finish in up to 64 rounds, the server also includes the Lean replay instruction after a successful comparison. A score mismatch stops the claim. If replay is unavailable, the game runs longer or someone forfeits, a claim can proceed with the memo alone.
+
+The immutable Rust V2 escrow still pays on the winner’s and referee’s signatures. It does not enforce the replay score. The [Lean verifier](escrow/lean/README.md) is read-only. The ranked transaction flow was tested locally without staking real SOL.
+
+To check a ranked result independently, use the 64-character digest from its proof link. The [checker](scripts/check-ranked.cjs) reads the public archive and Solana Mainnet. Set `PVP_MAINNET_RPC` to choose your own HTTPS endpoint.
+
+```sh
+npm ci --prefix dist
+node scripts/check-ranked.cjs RECEIPT_SHA256
+```
+
+It checks the funding signatures, seed reveal, signed moves, score and any supplied payout, including the winner and 3% house fee. The RPC supplies finality and account balances. Exit code 2 means funding was verified but no payout signature was supplied.
 
 ## How to play
 
@@ -131,7 +147,7 @@ Mint fees come from the issuer. Trophy failures do not block escrow settlement. 
 
 The browser and the Vercel referee load the same [Rust engine](rust/src/lib.rs) from [orbital.wasm](dist/orbital.wasm). Rust handles pitches, scoring, bat stats, field movement, replay timing, audio synthesis, queue selection, the crown, match transitions and stake calculations. The [Solana escrow program](escrow/) is a separate Rust build with its existing account format.
 
-JavaScript connects the engine to Canvas, Web Audio, inputs, wallet prompts, HTTP, private Blob storage and the Solana SDK. The server independently computes ranked results. Player keys stay in the wallet.
+JavaScript connects the engine to Canvas, Web Audio, inputs, wallet prompts, HTTP, private Blob storage and the Solana SDK. The server independently computes ranked results. Wallet keys stay in the wallet. Turn keys stay in the browser.
 
 [Lean 4](proofs/README.md) checks the rule model and generates examples for the Rust tests. These examples compare the two implementations on selected inputs. The proofs do not cover the compiler, deployed program, wallet or network.
 

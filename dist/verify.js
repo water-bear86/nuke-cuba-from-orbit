@@ -66,9 +66,39 @@
   }
   const program='3hWGiDjq4RtDDYADhALWMPoDfad9B1J4s3Hr19w5F1HH';
   const example='cac315d4ac826c0edcd17a72efa9a29a6c0393b4f2e254ae567def61828fe1b6';
+  const localScope=$('scope').textContent;
+  async function rankedEvidence(result,hash){
+    const ticket=revision,status=$('authStatus'),link=$('settlement');
+    $('turnsLink').href='/api/pvp?turns='+hash;
+    $('scope').textContent='Players sign each move. The server measures swing times and decides forfeits.';
+    $('rankedEvidence').hidden=false;
+    status.textContent='Checking signed moves and escrow…';
+    try{
+      const response=await fetch('/api/pvp?ranked='+hash,{redirect:'error'});
+      if(!response.ok)throw Error();
+      const data=await response.json();
+      if(ticket!==revision)return;
+      const paid=data.payout!==null,signature=paid?data.payout:data.funding;
+      if(data.digest!==hash||data.winnerSeat!==result.winner||data.scores?.length!==2||
+         !result.score.every((p,i)=>p.feet===data.scores[i])||
+         !Number.isSafeInteger(paid?data.payoutSlot:data.fundingSlot)||
+         !/^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(signature)||
+         (data.onChainReplay&&data.onChainReplay!==program)){
+        status.textContent='Ranked proof mismatch. Check the signed turns.';
+        return;
+      }
+      status.textContent='Signed turns verified · '+(paid?'Payout finalized':'Funding finalized · No verified payout')+
+        (paid&&data.onChainReplay?' · Score replayed on Solana':'');
+      link.textContent=paid?'View payout ↗':'View entry ↗';
+      link.href='https://explorer.solana.com/tx/'+signature;
+      link.hidden=false;
+    }catch{
+      if(ticket===revision)status.textContent='Signed turns and settlement could not be verified. The score check is separate.';
+    }
+  }
   function chainReplay(record,result,hash){
     const demo=hash===example;
-    if(!(demo||record.scoring===3)||record.mode!=='free'||result.forfeit||record.rounds.length>96)return;
+    if(!(demo||record.scoring===3)||!['sol','free'].includes(record.mode)||result.forfeit||record.rounds.length>96)return;
     const ticket=revision,box=$('chain'),button=$('recheck'),link=$('explorer'),status=$('chainStatus');
     const url='/api/pvp?replay='+hash;
     box.hidden=false;box.dataset.state='';
@@ -120,6 +150,7 @@
     }else duel(record,result);
     showBunts(record,result.bunts);
     if(archive&&['free','sol'].includes(mode)){
+      if(mode==='sol'&&record.scoring===3)rankedEvidence(result,hash);
       chainReplay(record,result,hash);
       $('cardLink').hidden=$('metadata').hidden=false;
       $('card').onerror=()=>{$('cardLink').hidden=true};
@@ -164,7 +195,8 @@
     const url=new URL(location.href),digest=file?null:url.searchParams.get('proof');
     const archive=digest!==null;
     $('cardLink').hidden=$('metadata').hidden=$('scoreboard').hidden=$('save').hidden=true;
-    $('chain').hidden=$('wire').hidden=$('explorer').hidden=true;
+    $('scope').textContent=localScope;
+    $('settlement').hidden=$('rankedEvidence').hidden=$('chain').hidden=$('wire').hidden=$('explorer').hidden=true;
     $('example').hidden=false;$('recheck').onclick=null;
     $('save').onclick=null;
     $('mode').textContent=$('hash').textContent=$('outcome').textContent='';

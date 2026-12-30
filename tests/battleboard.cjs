@@ -11,7 +11,8 @@ const stake=123_400_000;
 function player(name){
   const pair=generateKeyPairSync('ed25519');
   const wallet=bs58.encode(pair.publicKey.export({type:'spki',format:'der'}).subarray(-32));
-  return {id:randomBytes(32).toString('hex'),wallet,key:pair.privateKey,name};
+  const turnKey=bs58.encode(generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'der'}).subarray(-32));
+  return {id:randomBytes(32).toString('hex'),wallet,key:pair.privateKey,name,turnKey};
 }
 
 function fixture(){
@@ -44,7 +45,7 @@ function fixture(){
     const msg=Buffer.from('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+session.id+'\n'+now);
     return {wallet:signer.wallet,time:now,signature:sign(null,msg,signer.key).toString('base64')};
   }
-  const call=(who,action,fields={})=>run({mode:'sol',name:who.name,action,...fields},who.id);
+  const call=(who,action,fields={})=>run({mode:'sol',name:who.name,turnKey:who.turnKey,action,...fields},who.id);
   const board=who=>call(who,'board');
   const signed=(who,action,fields={})=>call(who,action,{login:login(who),...fields});
   const host=player('Fudel'),guest=player('Lada'),other=player('Lefty');

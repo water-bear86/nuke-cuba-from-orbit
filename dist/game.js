@@ -84,8 +84,7 @@ async function sendSwing(round,move){
   setPhase('checking');
   $('prompt').textContent='Checking swing…';
   try{
-    const data=await pvp.request('swing',{mode:'sol',room:round.id,round:round.round,
-      pitchId:token.id,index:token.ball.id,move});
+    const data=await pvp.sendSwing(round,token,move);
     if(match!==round)return;
     if(data.call?.id!==token.id){returnToRoom(round);return}
     round.result=data;

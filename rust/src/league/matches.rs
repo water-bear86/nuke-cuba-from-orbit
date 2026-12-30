@@ -192,7 +192,9 @@ fn open(book: &mut V, a: &V, player: V, now: u64) -> Outcome {
         409,
         "Retry with a new match ID.",
     )?;
-    let mut room = json!({"id":key,"mode":"sol","phase":"open","bid":bid,"queued":queued,
+    // Pin the rules at room creation. Existing queue entries and funding
+    // transactions must finish with the version their host originally saw.
+    let mut room = json!({"id":key,"mode":"sol","scoring":3,"phase":"open","bid":bid,"queued":queued,
         "stake":stake,"round":0,"expires":now+TURN,"players":[player]});
     if !target.is_null() {
         room["target"] = target;

@@ -5,6 +5,7 @@
 const {call}=require('./orbital.js');
 const {checkPlayerWallet,prove}=require('./transfers.cjs');
 const {seed,token,replace}=require('./rounds.cjs');
+const turns=require('./turn-proof.cjs');
 const BOOK='crown-escrow-v2';
 const empty=()=>call('league.empty');
 const hillView=(book,id)=>call('league.lobby',{book,id});
@@ -31,7 +32,7 @@ function league(store,bank,clock){
         if(status==='pending')continue;
         book=await store.update(BOOK,current=>call('league.advance',{
           book:current,bank:config,room:room.id,payout:!!room.payout,tx,status,
-          now:clock(),seed:seed(),uid:token(12)
+          now:clock(),seed:room.scoring===3&&!room.payout?turns.roundSeed(room,0):seed(),uid:token(12)
         }));
       }catch(e){console.error('Mainnet settlement pending',e.name)}
     }
@@ -63,12 +64,14 @@ function league(store,bank,clock){
       case 'host':{
         const host=room.players[0].wallet;
         checkPlayerWallet(host,bank);
+        turns.bind(room,body,0);
         await Promise.all([bank.ready(),bank.checkFunds(host,room.stake,true)]);
         break;
       }
       case 'join':
         checkPlayerWallet(room.players[1].wallet,bank);
         if(!await both(room,1,plan.queued))return false;
+        turns.bind(room,body,1);
         await bank.prepare(room,now);
         await refresh();
         break;
@@ -107,7 +110,7 @@ function league(store,bank,clock){
     call('league.validate',{body,enabled:!!bank});
     let available=!!bank;
     if(action==='board'&&bank){try{await bank.lobbyReady()}catch{available=false}}
-    const lobby=book=>({...hillView(book,id),enabled:available,feeWallet:bank?.house});
+    const lobby=book=>({...hillView(book,id),enabled:available,turnProof:3,feeWallet:bank?.house});
     const uid=token(12);
     if(action==='board'||action==='tick'){
       let book=call('league.read',{book:await store.read(BOOK),bank:config,now:clock()});
@@ -121,12 +124,15 @@ function league(store,bank,clock){
     let book=await store.update(BOOK,async current=>{
       const now=Math.max(clock(),current?.at||0);
       const verified=action==='presence'||body.login!==undefined?prove(body.login,id,now):undefined;
+      const prior=current?.rooms?.[body.room];
+      const nextSeed=prior?.scoring===3&&body.action==='swing'?turns.roundSeed(prior,prior.round+1):seed();
       const args={book:current,bank:config,now,received,uid,id,body,verified,
-        seed:seed(),pitchId:token(16),reignId:token(12),short:[]};
+        seed:nextSeed,pitchId:token(16),reignId:token(12),short:[]};
       // On each CAS retry choose again from the new snapshot. A verified
       // shortfall is the only effect that may skip a queued opponent.
       for(;;){
         const plan=call('league.apply',args);
+        turns.record(prior,plan.book.rooms[plan.room],body,plan.seat,received);
         if(await effects(plan,body)){
           result=plan;
           return plan.book;
@@ -140,6 +146,11 @@ function league(store,bank,clock){
     const pending=book.rooms[key];
     if(pending.phase==='confirm'||pending.payout)book=await drain(book,key);
     const out=call('league.view',{book,room:key,id,body});
+    const saved=book.rooms[key];
+    if(saved.scoring===3&&saved.turnKeys?.length===2&&out.seat>=0){
+      out.turnKeys=saved.turnKeys;out.commitment=saved.commitment;
+    }
+    if(out.receipt&&saved.scoring===3)out.turnProof=turns.evidence(saved,out.receipt);
     if(out.phase==='sign'&&out.seat>=0&&!out.signed)out.entry=bank.entry(book.rooms[key]);
     if(result.claim)out.claim=result.claim;
     return out;

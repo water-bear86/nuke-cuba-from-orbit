@@ -547,6 +547,9 @@ pub fn dispatch(action: &str, args: Value) -> Result<Value, String> {
             let mut game = Game::duel(seed(), extra);
             if args["scoring"] == 3 {
                 game.scoring = Some(3);
+                // A live ranked room sends only the current pitch. A missing
+                // seed must stay distinct from a legitimate free-game seed 0.
+                game.seed = read(&args["seed"])?;
             }
             return Ok(json!(game));
         }
@@ -558,7 +561,7 @@ pub fn dispatch(action: &str, args: Value) -> Result<Value, String> {
         "game.swing" => {
             let pitch: Pitch = read(&args["pitch"])?;
             let flight = if args["scoring"] == 3 {
-                ranked_v3::swing(read(&args["seed"])?, pitch.id, &args["input"])?
+                ranked_v3::swing(read(&args["seed"])?, &pitch, &args["input"])?
             } else {
                 swing(&pitch, &args["input"])?
             };

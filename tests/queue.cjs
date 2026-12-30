@@ -7,7 +7,7 @@ const {handler,tag}=require('../dist/showdown.cjs');
 const {GENESIS,FEE_ADDRESS}=require('../dist/transfers.cjs');
 const bs58=require('node:module').createRequire(require.resolve('../dist/showdown.cjs'))('bs58').default;
 const read=f=>fs.readFileSync(__dirname+'/../dist/'+f,'utf8');
-const source=['stakes.js','battleboard.js','challenges.js'].map(read).join('\n')+'\nwindow.Lobby=ChallengeLobby;';
+const source=['stakes.js','battleboard.js','turn-key.js','challenges.js'].map(read).join('\n')+'\nwindow.Lobby=ChallengeLobby;';
 const binary=fs.readFileSync(__dirname+'/../escrow/target/sbpfv3-solana-solana/release/orbital_escrow.so');
 const pair=()=>generateKeyPairSync('ed25519');
 const address=({publicKey}=pair())=>bs58.encode(publicKey.export({type:'spki',format:'der'}).subarray(-32));
@@ -55,6 +55,8 @@ async function queue(scenario){
   }};
   w.Orbital=require('../dist/orbital.js');
   w.TextEncoder=TextEncoder;
+  Object.defineProperty(w,'crypto',{value:require('node:crypto').webcrypto});
+  w.indexedDB=require('./turn-key-storage.cjs')();
   if(scenario==='multi')w.addEventListener('wallet-standard:app-ready',event=>event.detail.register(wallet));
   if(scenario==='hill')w.addEventListener('wallet-standard:app-ready',event=>{
     const second={...wallet,name:'Player wallet',accounts:[fee,player]};
@@ -141,7 +143,10 @@ async function queue(scenario){
     const message=Buffer.from('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+id+'\n'+time);
     const login={wallet:address(other),time,signature:sign(null,message,other.privateKey).toString('base64')};
     await api({action:'presence',mode:'sol',name:'RIVAL',login},id);
-    const match=await api({action:'create',mode:'sol',match:true,stake:10_000_000},id);
+    const turnKey=address();
+    const match=await api({action:'create',mode:'sol',match:true,stake:10_000_000,turnKey},id);
+    assert.equal(match.turnKeys[1],turnKey);
+    require('../dist/turn-key.js').review(Buffer.from(match.entry,'base64'),match,match,turnKey);
     assert.equal(match.phase,'sign');assert.equal(match.id,board.open[0].id);
     assert.equal(match.seat,1);assert.deepEqual(match.players.map(p=>p.wallet),[player.address,login.wallet]);
     assert.deepEqual((await api({action:'lobby'},tag('spectator'))).open,[]);

@@ -157,6 +157,36 @@ mod tests {
         assert_eq!(plan["room"], oldest);
         assert_eq!(plan["effect"], "join");
         assert_eq!(plan["book"]["rooms"][newer]["phase"], "open");
+        assert!(plan["book"]["rooms"][&oldest].get("scoring").is_none());
+    }
+
+    #[test]
+    fn ranked_clock_is_pinned_at_creation_even_across_funding() {
+        let mut book = board::empty();
+        let id = "a".repeat(24);
+        book["sessions"]["host"] = json!({"wallet":"mine","name":"ALICE","until":2000});
+        let plan = matches::apply(json!({"id":"host","uid":id,"book":book,"now":10,
+            "body":{"action":"create","stake":rules::MIN,"scoring":1}}))
+        .unwrap();
+        let mut book = plan["book"].clone();
+        let room = &mut book["rooms"][&id];
+        assert_eq!(room["scoring"], 3);
+        room["phase"] = "confirm".into();
+        room["funding"] = json!({"sig":"abc"});
+        let fund = |book: &V| {
+            matches::advance(json!({
+                "book":book, "room":id, "tx":{"sig":"abc"}, "status":"paid",
+                "seed":42, "now":100
+            }))
+            .unwrap()
+        };
+        let funded = fund(&book);
+        assert_eq!(funded["rooms"][&id]["scoring"], 3);
+        assert_eq!(funded["rooms"][&id]["seed"], 42);
+        remove(&mut book["rooms"][&id], "scoring");
+        let legacy = fund(&book);
+        assert_eq!(legacy["rooms"][&id]["phase"], "play");
+        assert!(legacy["rooms"][&id].get("scoring").is_none());
     }
 
     #[test]

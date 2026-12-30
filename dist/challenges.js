@@ -310,10 +310,26 @@ class ChallengeLobby {
   async rankedPlay(round){
     if(round.mode!=='sol')return this.play(round);
     const rev=this.version;
+    // Load before clock sync, never on the time-critical swing request.
+    if(round.turnKeys){
+      const seatKey=round.turnKeys[round.seat];
+      if(!seatKey)throw Error('No signing key for this seat.');
+      this.turnSigner=await TurnKey.open(round.players[round.seat]?.wallet,seatKey);
+      if(this.version!==rev)return;
+    }
     const samples=await Promise.all([this.calibrate(),this.calibrate(),this.calibrate()]);
     if(this.version!==rev)return;
     const best=samples.sort((a,b)=>a.rtt-b.rtt)[0];
     await this.play({...round,serverOffset:best.offset});
+  }
+  async sendSwing(round,pitch,move){
+    const body={mode:'sol',room:round.id,round:round.round,pitchId:pitch.id,index:pitch.ball.id,move};
+    if(round.turnKeys){
+      const signer=this.turnSigner;
+      if(!signer||signer.publicKey!==round.turnKeys[round.seat])throw Error('Reconnect this match.');
+      body.turnSignature=await signer.sign(body.room,body.round,body.index,body.pitchId,move);
+    }
+    return this.request('swing',body);
   }
   async connect(w,expected){
     const {accounts}=await w.features['standard:connect'].connect();
@@ -378,7 +394,13 @@ class ChallengeLobby {
     const name=session?.name||this.playerName();
     if(sol)this.progress('Checking Mainnet balance…');
     const match=sol&&action==='create'&&this.card.querySelector('#quickPost')?true:undefined;
-    const data=await this.request(action,{name,mode,stake,match,room:room?.id,sessionWallet:session?.wallet,reign,target:target?.id});
+    const body={name,mode,stake,match,room:room?.id,sessionWallet:session?.wallet,reign,target:target?.id};
+    if(sol&&this.info.turnProof===3&&['create','challenge','bid','join'].includes(action)){
+      const signer=await TurnKey.open(session.wallet);
+      if(this.version!==rev)return;
+      body.turnKey=signer.publicKey;
+    }
+    const data=await this.request(action,body);
     if(this.version!==rev)return;
     if(sol&&(data.terms?.entry!==stake||data.players[data.seat]?.wallet!==session.wallet||
       (room&&room.id!==data.id)))throw Error('Entry changed. Refresh the match.');
@@ -407,9 +429,16 @@ class ChallengeLobby {
     if(!claim&&(offer.id!==room.id||offer.seat!==room.seat||offer.players[offer.seat]?.wallet!==wallet||
         offer.phase!=='sign'||offer.fundingId!==room.fundingId||!offer.entry||offer.entry!==room.entry||
         offer.terms.entry!==room.terms.entry)){this.room(offer);return}
+    const transaction=Uint8Array.from(atob(claim?offer.claim:offer.entry),c=>c.charCodeAt(0));
+    if(!claim&&(room.turnKeys||offer.turnKeys||room.scoring===3||offer.scoring===3)){
+      const seatKey=offer.turnKeys?.[room.seat];
+      if(!seatKey)throw Error('Missing turn keys. Refresh the match.');
+      const signer=await TurnKey.open(wallet,seatKey);
+      if(this.version!==rev)return;
+      TurnKey.review(transaction,room,offer,signer.publicKey);
+    }
     if(document.hidden)throw Error('Return to the match to approve in your wallet.');
     this.card.querySelector('#hint').textContent='Review in your wallet.';
-    const transaction=Uint8Array.from(atob(claim?offer.claim:offer.entry),c=>c.charCodeAt(0));
     const [{signedTransaction}]=await w.features['solana:signTransaction'].signTransaction({account,transaction,chain:'solana:mainnet'});
     if(this.version!==rev)return;
     const signed=btoa(String.fromCharCode(...signedTransaction));
@@ -482,7 +511,9 @@ class ChallengeLobby {
         catch{this.card.querySelector('input').select()}
       }
     };
-    this.show(plan.title,plan.body,plan.buttons.map(([action,label,style])=>[label,actions[action],style]));
+    const notice=mode==='sol'&&data.phase==='sign'&&data.turnKeys?
+      '<p class="note">Stay in this browser. It automatically signs your moves with a local key. The server times each swing. The match record is public.</p>':'';
+    this.show(plan.title,plan.body+notice,plan.buttons.map(([action,label,style])=>[label,actions[action],style]));
     if(data.receipt)ReceiptUI.attach(this.card,data.receipt,{
       digest:data.digest,trophy:data.trophy,pending:data.trophyQueued,
       refresh:data.digest?()=>this.request('trophyStatus',{digest:data.digest}):undefined,

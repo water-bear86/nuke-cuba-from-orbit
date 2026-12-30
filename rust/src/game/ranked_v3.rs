@@ -4,7 +4,7 @@ use super::{drive, pitches, Bunt, BuntProof, Flight, Move, Pitch, PITCHES_PER_RO
 use serde_json::{json, Value};
 
 pub(crate) fn enabled(record: &Value) -> bool {
-    record["mode"] == "free" && record["scoring"] == 3
+    matches!(record["mode"].as_str(), Some("free" | "sol")) && record["scoring"] == 3
 }
 
 /// Target in whole milliseconds, with the third pitch draw rounded half up.
@@ -68,7 +68,7 @@ fn points(i: usize, movement: Move, delta: i32) -> (u32, bool) {
     ((scaled + w / 2) / w, home)
 }
 
-fn timing(seed: u32, i: usize, input: &Value) -> Result<(i32, Move), String> {
+fn timing(target: u32, input: &Value) -> Result<(i32, Move), String> {
     let shot = input
         .as_array()
         .filter(|v| v.len() == 2)
@@ -81,20 +81,41 @@ fn timing(seed: u32, i: usize, input: &Value) -> Result<(i32, Move), String> {
         Some("bunt") => Move::Bunt,
         _ => return Err("Bad swing".into()),
     };
-    Ok((ms as i32 - target_ms(seed, i) as i32, movement))
+    Ok((ms as i32 - target as i32, movement))
+}
+
+/// Never expose the server's full-precision draws as visual coordinates.
+/// Both seats share a cosmetic path derived entirely from public identifiers.
+pub(crate) fn live_pitch(seed: u32, room: &str, round: u64, i: usize) -> Value {
+    let visual = room.bytes().fold(round as u32, |s, b| {
+        s.wrapping_mul(31).wrapping_add(u32::from(b))
+    });
+    let mut pitch = Pitch::duel(visual, i);
+    pitch.duration = f64::from(target_ms(seed, i)) / 1000.;
+    json!(pitch)
 }
 
 /// The renderer uses the original flight path. Only the integer clock and
 /// scoring rules decide contact, catches and credited feet.
-pub(super) fn swing(seed: u32, i: usize, input: &Value) -> Result<Option<Flight>, String> {
+pub(super) fn swing(
+    seed: Option<u32>,
+    pitch: &Pitch,
+    input: &Value,
+) -> Result<Option<Flight>, String> {
+    let i = pitch.id;
     if i >= PITCHES_PER_ROUND {
         return Err("Bad pitch".into());
     }
-    let (delta, movement) = timing(seed, i, input)?;
+    let target = match seed {
+        Some(seed) => target_ms(seed, i),
+        None if (0.0..=2.0).contains(&pitch.duration) => (pitch.duration * 1000.).round() as u32,
+        None => return Err("Bad pitch duration".into()),
+    };
+    let (delta, movement) = timing(target, input)?;
     if delta.unsigned_abs() > window(i) {
         return Ok(None);
     }
-    let mut flight = drive(&Pitch::duel(seed, i), f64::from(delta) / 1000., movement, 0);
+    let mut flight = drive(pitch, f64::from(delta) / 1000., movement, 0);
     let (feet, home) = points(i, movement, delta);
     flight.caught = feet == 0;
     flight.home = home;
@@ -121,7 +142,7 @@ fn score_turn(seed: u32, inputs: &Value, extra: bool) -> Result<Score, String> {
         if input.is_null() {
             continue;
         }
-        let (delta, movement) = timing(seed, i, input)?;
+        let (delta, movement) = timing(target_ms(seed, i), input)?;
         let (distance, home) = points(i, movement, delta);
         if distance > 0 {
             score.feet += distance;

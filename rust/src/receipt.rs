@@ -105,7 +105,11 @@ fn replay_duel(r: &V) -> Check<V> {
                 // A partial last turn must be valid, but does not score.
                 let mut padded = shots.clone();
                 padded.resize(count, V::Null);
-                game::score(seed, &V::Array(padded), n > 0)?;
+                if v3 {
+                    game::ranked_v3::score_round(seed, &V::Array(padded), n > 0)?;
+                } else {
+                    game::score(seed, &V::Array(padded), n > 0)?;
+                }
                 continue;
             }
             let score = if v3 {

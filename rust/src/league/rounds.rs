@@ -131,6 +131,7 @@ pub(super) fn pitch(room: &mut V, i: usize, args: &V, now: u64) -> Outcome<()> {
     let body = &args["body"];
     let round = number(&room["round"]);
     let seed = number(&room["seed"]) as u32;
+    let v3 = game::ranked_v3::enabled(room);
     require(
         i < array(&room["players"]).len(),
         403,
@@ -158,7 +159,13 @@ pub(super) fn pitch(room: &mut V, i: usize, args: &V, now: u64) -> Outcome<()> {
     )?;
     if body["action"] == "pitch" {
         if p["pitch"].is_null() {
-            p["pitch"] = json!({"id": args["pitchId"], "start": now + 2100, "ball": game::duel_pitch(seed, index)});
+            let ball = if v3 {
+                game::ranked_v3::live_pitch(seed, string(&room["id"]), round, index)
+            } else {
+                game::duel_pitch(seed, index)
+            };
+            room["players"][i]["pitch"] =
+                json!({"id": args["pitchId"], "start": now + 2100, "ball": ball});
         }
         return Ok(());
     }
@@ -265,9 +272,15 @@ pub(super) fn summary(room: &V, id: &V, now: u64) -> Outcome {
             out["turn"] = copy_keys(p, &["pitch"]);
             out["turn"]["index"] = shots.len().into();
             if !shots.is_empty() {
+                let round = number(&room["round"]);
+                let seed = number(&room["seed"]) as u32;
                 let mut inputs = shots.to_vec();
-                inputs.resize(rules::pitches(0), V::Null);
-                let result = game::score(number(&room["seed"]) as u32, &V::Array(inputs), false)?;
+                inputs.resize(rules::pitches(round), V::Null);
+                let result = if game::ranked_v3::enabled(room) {
+                    game::ranked_v3::score_round(seed, &V::Array(inputs), round > 0)?
+                } else {
+                    game::score(seed, &V::Array(inputs), round > 0)?
+                };
                 add(&mut public[i]["score"], &result);
             }
         } else {
@@ -383,6 +396,90 @@ mod tests {
         ],"deposit":"private-transaction"});
         start(&mut room, 0, &json!(111)).unwrap();
         room
+    }
+
+    #[test]
+    fn ranked_v3_clock_matches_the_live_pitch_reconnect_and_receipt() {
+        let mut room = duel("sol");
+        room["scoring"] = json!(3);
+        start(&mut room, 0, &json!(42)).unwrap();
+        let local = game::dispatch("game.duel", json!({"scoring":3})).unwrap();
+        assert!(local.get("seed").is_none());
+        let mut now = 0;
+        for seat in 0..2 {
+            for index in 0..6 {
+                let id = format!("p-{seat}-{index}");
+                let request =
+                    json!({"body":{"action":"pitch","round":0,"index":index},"pitchId":id});
+                pitch(&mut room, seat, &request, now).unwrap();
+                let who = room["players"][seat]["id"].clone();
+                let view = summary(&room, &who, now).unwrap();
+                assert_eq!(view["scoring"], 3);
+                assert!(!view.to_string().contains("\"seed\""));
+                let ball = &view["turn"]["pitch"]["ball"];
+                assert_eq!(ball["id"], index);
+                assert_eq!(
+                    ball["origin"],
+                    game::ranked_v3::live_pitch(99, string(&room["id"]), 0, index)["origin"]
+                );
+                let contact = seat == 0 && index == 3;
+                if contact {
+                    assert_eq!(ball["duration"], 1.356);
+                    let flight = game::dispatch(
+                        "game.swing",
+                        json!({
+                            "pitch":ball, "scoring":3, "input":[1548,"left"]
+                        }),
+                    )
+                    .unwrap();
+                    assert_eq!(flight["feet"], 134);
+                }
+                let movement = contact.then_some("left");
+                let shot = json!({"body":{"action":"swing","round":0,"index":index,
+                    "move":movement,"pitchId":id},"received":now+2100+1548});
+                now += 3700;
+                pitch(&mut room, seat, &shot, now).unwrap();
+                if contact {
+                    let resumed = summary(&room, &who, now).unwrap();
+                    assert_eq!(resumed["players"][seat]["score"]["feet"], 134);
+                    assert_eq!(resumed["turn"]["index"], 4);
+                    assert_eq!(room["players"][seat]["score"]["feet"], 0);
+                }
+            }
+        }
+        let record = receipt(&room).unwrap();
+        assert_eq!(record["scoring"], 3);
+        assert_eq!(record["rounds"][0]["seed"], 42);
+        let checked = crate::receipt::verify(&record).unwrap();
+        assert_eq!(checked["score"][0]["feet"], 134);
+        assert_eq!(checked["winner"], 0);
+        let mut downgraded = record.clone();
+        remove(&mut downgraded, "scoring");
+        assert!(crate::receipt::verify(&downgraded).is_err());
+    }
+
+    #[test]
+    fn ranked_v3_forfeit_checks_partial_inputs_without_crediting_them() {
+        let mut room = duel("sol");
+        room["scoring"] = json!(3);
+        let target = game::ranked_v3::target_ms(111, 0);
+        room["players"][0]["shots"] = json!([[target, "bunt"]]);
+        submit(
+            &mut room,
+            1,
+            &json!({"inputs":vec![V::Null;6]}),
+            11_000,
+            &json!(42),
+        )
+        .unwrap();
+        forfeit(&mut room, 11_000 + TURN);
+        let mut record = receipt(&room).unwrap();
+        let checked = crate::receipt::verify(&record).unwrap();
+        assert_eq!(checked["winner"], 1);
+        assert_eq!(checked["score"][0]["feet"], 0);
+        assert_eq!(checked["bunts"][0]["count"], 0);
+        record["rounds"][0]["inputs"][0][0] = json!([2001, "bunt"]);
+        assert!(crate::receipt::verify(&record).is_err());
     }
 
     #[test]

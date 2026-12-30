@@ -41,7 +41,7 @@ module.exports=async function pvp(req,res){
   res.setHeader('Cache-Control','private, no-store');
   try{
     if(req.method==='GET'){
-      if(['proof','metadata','card','replay'].some(k=>Object.hasOwn(req.query||{},k)))return await proofs.serve(req.query,res);
+      if(['proof','metadata','card','replay','turns','ranked'].some(k=>Object.hasOwn(req.query||{},k)))return await proofs.serve(req.query,res);
       check(process.env.CRON_SECRET&&req.headers.authorization==='Bearer '+process.env.CRON_SECRET,'Private route.',401);
       const hill=await run({action:'tick'},'cron');
       try{await proofs.settle()}catch{console.warn('Trophy processing deferred')}

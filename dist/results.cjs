@@ -5,6 +5,7 @@ const {createHash,createPrivateKey,createPublicKey}=require('node:crypto');
 const {call}=require('./orbital.js');
 const {BOOK}=require('./crown.cjs');
 const {summary}=require('./rounds.cjs');
+const turns=require('./turn-proof.cjs');
 const {mainnetReplay,example}=require('./mainnet-replay.cjs');
 const {issue}=require('./trophies.cjs');
 const {freeClaim}=require('./free-trophy.cjs');
@@ -48,6 +49,7 @@ function metadata(receipt,digest,bunts=replay(receipt).bunts){
       ...(rival.count?[{trait_type:'Opponent bunt hits',value:rival.count}]:[]),
       {trait_type:'SHA-256',value:digest}
     ],
+    ...(receipt.scoring===3&&mode==='sol'?{signed_turns:link(digest,'turns')}:{}),
     properties:{category:'image',files:[{uri:image,type:'image/svg+xml'},{uri:link(digest),type:'application/json'}]},
     digest,receipt
   };
@@ -81,6 +83,18 @@ function results(store,{issuer,roles={},free=false}={}){
     }else check(hash(prior)===digest,'Proof archive conflict.',409);
     return {digest,bunts};
   }
+  async function saveTurns(receipt,proof,payout){
+    const id=hash(receipt);
+    check(proof.receiptDigest===id,'Wrong signed turn record.',409);
+    const key='proof-turns-'+id;
+    const old=await store.read(key);
+    if(old&&(!payout||old.payout===payout))return;
+    await store.update(key,prior=>{
+      check(!prior||turns.digest(prior.proof)===turns.digest(proof),'Turn record conflict.',409);
+      check(!prior?.payout||!payout||payout===prior.payout,'Payout conflict.',409);
+      return {proof,payout:prior?.payout||payout||null};
+    });
+  }
   async function read(digest){
     check(typeof digest==='string'&&digestPattern.test(digest),'Invalid proof ID.');
     const receipt=digest===example.digest?example.receipt:await store.read('proof-'+digest);
@@ -88,11 +102,22 @@ function results(store,{issuer,roles={},free=false}={}){
     return {receipt,bunts:replay(receipt).bunts};
   }
   async function serve(query,res){
-    const kind=['proof','card','metadata','replay'].find(k=>Object.hasOwn(query,k));
+    const kind=['proof','card','metadata','replay','turns','ranked'].find(k=>Object.hasOwn(query,k));
     const digest=query[kind],{receipt,bunts}=await read(digest);
     res.setHeader('Cache-Control','public, max-age=3600, immutable');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Access-Control-Allow-Origin','*');
+    if(kind==='turns'||kind==='ranked'){
+      res.setHeader('Cache-Control','private, no-store');
+      const record=await store.read('proof-turns-'+digest);
+      check(record?.proof?.receiptDigest===digest,'Signed turns unavailable.',404);
+      if(kind==='ranked'){
+        const result=await require('./ranked-check.cjs').checkRanked(digest,{receipt,...record});
+        if(result.payout)res.setHeader('Cache-Control','public, s-maxage=60, max-age=0');
+        return res.status(200).json(result);
+      }
+      return res.status(200).json({receipt,...record});
+    }
     if(kind==='replay'){
       res.setHeader('Cache-Control','private, no-store');
       const data=await mainnetReplay(receipt,digest);
@@ -111,6 +136,10 @@ function results(store,{issuer,roles={},free=false}={}){
     // The original result and its local proof remain available if storage fails.
     try{
       data.digest=(await archive(data.receipt)).digest;
+      if(data.turnProof?.version===3){
+        await saveTurns(data.receipt,data.turnProof,data.paid);
+        delete data.turnProof;
+      }
       if(issuer){
         const saved=await store.read('trophy-'+data.receipt.id);
         if(saved&&saved.digest===data.digest){
@@ -139,19 +168,33 @@ function results(store,{issuer,roles={},free=false}={}){
        room.refunded||room.payout||!roomPattern.test(room.id)||![0,1].includes(room.winner))return;
     const {receipt}=summary(room,'',0);
     if(!receipt)return;
+    if(room.scoring===3)await saveTurns(receipt,turns.evidence(room,receipt),room.paid);
     return offer({receipt,owner:room.players[receipt.winner].wallet});
   }
   async function settle(){
-    if(!issuer)return;
     const book=await store.read(BOOK);
-    const candidates=Object.values(book?.rooms||{}).filter(r=>r.paid&&r.played&&!r.refunded&&
-      r.mode==='sol'&&r.phase==='final'&&!r.trophyDone);
+    // A cron-confirmed payment may be the last event in a room. Persist its
+    // public signatures even when the winner never reopens the scorecard.
+    const candidates=Object.values(book?.rooms||{}).filter(r=>r.played&&r.mode==='sol'&&
+      r.phase==='final'&&((r.scoring===3&&r.proofSaved!==(r.paid||'final'))||
+      (issuer&&r.paid&&!r.refunded&&!r.trophyDone)));
     // Rotate the start so one inconclusive signature cannot block later wins.
     const offset=Math.floor(Date.now()/60000)*3%Math.max(1,candidates.length);
     const batch=candidates.slice(offset).concat(candidates.slice(0,offset)).slice(0,3);
     await Promise.allSettled(batch.map(async room=>{
       try{
-        const outcome=await ranked(room);
+        if(room.scoring===3&&room.proofSaved!==(room.paid||'final')){
+          const {receipt}=summary(room,'',0);
+          const signed=turns.evidence(room,receipt);
+          await archive(receipt);
+          await saveTurns(receipt,signed,room.paid);
+          await store.update(BOOK,current=>{
+            const saved=current?.rooms?.[room.id];
+            if(saved&&saved.paid===room.paid)saved.proofSaved=room.paid||'final';
+            return current;
+          });
+        }
+        const outcome=issuer&&!room.trophyDone&&await ranked(room);
         if(outcome&&outcome.status!=='pending'){
           await store.update(BOOK,current=>{
             const saved=current?.rooms?.[room.id];

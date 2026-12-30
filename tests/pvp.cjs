@@ -34,13 +34,33 @@ const store={
 const program=account('Program').wallet,loader=account('Loader').wallet;
 const binary=require('node:fs').readFileSync(require('node:path').join(__dirname,'../escrow/target/sbpfv3-solana-solana/release/orbital_escrow.so'));
 vm.addProgram(program,binary);
+const replayProgram=require('../dist/mainnet-replay.cjs').program;
+const replayPath=require('node:path').join(__dirname,'../escrow/target/lean/verifier.so');
+const verifier=require('node:fs').existsSync(replayPath)?require('node:fs').readFileSync(replayPath):null;
+if(verifier)vm.addProgram(replayProgram,verifier);
 function syncClock(){
  const clock=vm.getClock();clock.unixTimestamp=BigInt(Math.floor(now/1000));vm.setClock(clock);
 }
 const rawBalance=w=>Number(vm.getBalance(w)||0);
 let mutable=false;
 const rpc=async(method,params)=>{
+ if(method==='simulateTransaction'){
+   const tx=getTransactionDecoder().decode(Buffer.from(params[0],'base64'));
+   assert.equal(params[1].sigVerify,false);
+   const key=Object.keys(tx.signatures)[0];
+   vm.airdrop(key,3000000n);
+   vm.withSigverify(false);
+   try{
+     const result=vm.simulateTransaction(tx);
+     assert(!(result instanceof FailedTransactionMetadata));
+     return {context:{slot:123},value:{err:null,logs:result.meta().logs()}};
+   }finally{vm.withSigverify(true)}
+ }
  if(method==='getAccountInfo'){
+   if(verifier&&params[0]==='gy3XhHdQ3zBarXpMzhHZaaeqjHDydb7dVtQUTskNxvF'){
+     const bytes=Buffer.concat([Buffer.alloc(45),verifier]);bytes[0]=3;
+     return {context:{slot:123},value:{owner:'BPFLoaderUpgradeab1e11111111111111111111111',data:[bytes.toString('base64'),'base64']}};
+   }
    const isProgram=params[0]===program;
    if(!isProgram&&params[0]!==loader){
      const acc=vm.getAccount(params[0]);
@@ -76,7 +96,13 @@ const rpc=async(method,params)=>{
 };
 const referee=account('Referee').key.export({format:'der',type:'pkcs8'}).toString('base64');
 const game=handler(store,rpc,()=>now,referee,FEE_ADDRESS,program);
-const call=(id,action,data={})=>game({name:id,action,...(data.mode==='sol'&&['create','bid','join'].includes(action)?{stake:ENTRY}:{}),...data},id);
+function turnBody(id,action,data){
+ if(['create','bid','challenge','join'].includes(action))return {turnKey:account('key-'+id).wallet};
+ if(action!=='swing')return {};
+ const payload=JSON.stringify(['nuke-cuba-from-orbit/turn/v3',data.room,data.round,data.index,data.pitchId,data.move]);
+ return {turnSignature:sign(null,Buffer.from(payload),account('key-'+id).key).toString('base64')};
+}
+const call=(id,action,data={})=>game({name:id,action,...turnBody(id,action,data),...(data.mode==='sol'&&['create','bid','join'].includes(action)?{stake:ENTRY}:{}),...data},id);
 const board=()=>call('Ace','lobby');
 const tick=()=>call('cron','tick');
 const book=()=>records.get(BOOK);
@@ -121,12 +147,18 @@ function checkFreeClock(){
  assert.equal(scoring,3);
  assert.throws(()=>verify({receipt:unversioned}));
  assert.throws(()=>verify({receipt:{...unversioned,scoring:4}}));
- assert.throws(()=>verify({receipt:{...result.receipt,mode:'sol'}}));
+ assert.throws(()=>verify({receipt:{...result.receipt,mode:'sol',scoring:4}}));
 }
 function signEntry(view,id){
  const tx=getTransactionDecoder().decode(Buffer.from(view.entry,'base64'));
  const {wallet,key}=account(id),msg=getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
- assert.equal(msg.instructions.length,1);
+ assert.equal(msg.instructions.length,view.scoring===3?2:1);
+ if(view.scoring===3){
+   const memo=msg.instructions[1];
+   assert.equal(msg.staticAccounts[memo.programAddressIndex],'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+   assert.equal(Buffer.from(memo.data).toString(),'NCFO3:'+view.id+':'+view.commitment+':'+view.turnKeys.join(':'));
+   require('../dist/turn-key.js').review(Buffer.from(view.entry,'base64'),view,view,account('key-'+id).wallet);
+ }
  const ix=msg.instructions[0];
  assert.equal(msg.staticAccounts[ix.programAddressIndex],program);
  assert.equal(msg.staticAccounts[ix.accountIndices[0]],view.escrow);
@@ -178,6 +210,7 @@ async function atBat(id,room,round,hits){
      await assert.rejects(call(id,'swing',{...body,pitchId:'stale'}),/Wrong pitch/);
    }
    now=start+Math.round(ball.duration*1000);
+   if(!index&&view.scoring===3)await assert.rejects(call(id,'swing',{...body,turnSignature:Buffer.alloc(64).toString('base64')}),/signature/);
    view=await call(id,'swing',body);
    assert.equal(view.call.id,pitchId);
    const replay=await call(id,'swing',body);
@@ -354,6 +387,24 @@ async function duel(a,b,winner,bid,stake){
  assert.equal((await board()).king.name,'ACE');assert.equal(book().total,6);
  const settled=await call('Velvet','status',arg);
  assert.equal(settled.winner,1);assert.equal(verify(settled).winner,1);
+ const proofApi=require('../dist/results.cjs').results(store);
+ const turns=require('../dist/turn-proof.cjs');
+ const copy=structuredClone(settled.turnProof);
+ const archived=await proofApi.present(settled);
+ const published=await proofApi.serve({turns:archived.digest},{setHeader(){},status(n){assert.equal(n,200);return this},json:x=>x});
+ assert.deepEqual(published,{receipt:settled.receipt,proof:copy,payout:settled.paid});
+ const wager=book().rooms[settled.id];
+ const changed=structuredClone(wager);
+ changed.attestations[0][0][0][1]='right';
+ assert.throws(()=>turns.evidence(changed,settled.receipt),/signature/);
+ assert.throws(()=>turns.evidence({...wager,entropy:'00'.repeat(32)},settled.receipt),/mismatch/);
+ const fakeTime=structuredClone(wager);fakeTime.attestations[0][0][0][3]++;
+ assert.throws(()=>turns.evidence(fakeTime,settled.receipt),/mismatch/);
+ const logs=vm.getTransaction(settled.paid).logs();
+ assert(logs.some(line=>line.includes(turns.resultMemo(copy))));
+ if(verifier)assert(logs.includes('Program '+replayProgram+' success'),logs.join('\n'));
+ assert(vm.getTransaction(wager.deposit).logs().some(line=>line.includes(copy.memo)));
+ console.log('PASS wallet-approved commitment, signed turns, archived proof, tamper rejection and settlement memo');
  console.log('PASS funded sudden death, one buy-in and one payout');
  const delayed=await fund('Jack','Rose',null,123400000),submission={mode:'sol',room:delayed.id,inputs:Array(6).fill(null)};
  now+=28000;await atBat('Jack',delayed.id,0,0);await atBat('Rose',delayed.id,0,0);
@@ -381,9 +432,10 @@ async function duel(a,b,winner,bid,stake){
  assert(await send({...gameRoom,stake:Stakes.max},2,'Rose',['Rose','Referee']) instanceof FailedTransactionMetadata);
  assert.equal(rawBalance(gameRoom.escrow),before);
  assert(await send(gameRoom,3,'Jack',['Jack']) instanceof FailedTransactionMetadata);
- await assert.rejects(send(gameRoom,1,'Jack',['Jack']),/missing signatures/);
- const hijack={...gameRoom,players:[account('Bad'),account('Rose')]};
- assert(await send(hijack,1,'Bad',['Bad','Referee']) instanceof FailedTransactionMetadata);
+ await assert.rejects(send(gameRoom,1,'Jack',['Jack']),/differs from the signed game/);
+ await assert.rejects(send(gameRoom,2,'Rose',['Rose']),/missing signatures/);
+ const hijack={...gameRoom,players:[{...gameRoom.players[0],wallet:account('Bad').wallet},gameRoom.players[1]]};
+ assert(await send(hijack,2,'Rose',['Rose','Referee']) instanceof FailedTransactionMetadata);
  assert.equal(rawBalance(gameRoom.escrow),before);
  const poor={stake:ENTRY,id:'d'.repeat(24),players:[account('Jack'),account('Poor')]};
  await bank.prepare(poor,now);

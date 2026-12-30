@@ -22,7 +22,8 @@ const run=league(store,{
 function player(name){
   const id=randomBytes(32).toString('hex'),pair=generateKeyPairSync('ed25519');
   const wallet=bs58.encode(pair.publicKey.export({type:'spki',format:'der'}).subarray(-32));
-  const call=(action,data)=>run({action,...data},id);
+  const turnKey=bs58.encode(generateKeyPairSync('ed25519').publicKey.export({format:'der',type:'spki'}).subarray(-32));
+  const call=(action,data)=>run({action,turnKey,...data},id);
   const login=()=>{
     const msg=Buffer.from('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+id+'\n'+now);
     return {wallet,time:now,signature:sign(null,msg,pair.privateKey).toString('base64')};

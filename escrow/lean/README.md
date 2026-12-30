@@ -6,11 +6,13 @@
 
 Use the System Program as the only read-only account. Opcode 6 checks one round. Opcode 7 checks six opening pitches per seat followed by up to 95 one-pitch tiebreaks. Every round must tie except the last. Encode each round as a little-endian u32 pitch seed followed by host then guest shots. Shots are little-endian u16 values of four times the elapsed milliseconds plus 0 for normal, 1 for left, 2 for right or 3 for bunt. Use 0xffff for a take. The program emits one log with marker 7, both totals in feet and two zeros. No instruction can fund or pay an escrow.
 
-The [exhibition record](../../dist/walkoff-transaction.json) was finalized at slot 487758036. Only round inputs are in the transaction. The game archive provides display names, match ID and other metadata. Simulations for other decisive V3 free matches return the slot, program ID, instruction bytes and totals from the pinned build. The server and RPC remain trusted for the response. Anyone can replay the same bytes independently.
+The [exhibition record](../../dist/walkoff-transaction.json) was finalized at slot 487758036. Only round inputs are in that transaction. The game archive provides display names, match ID and other metadata. Simulations for decisive V3 free and ranked matches through 96 rounds return the slot, program ID, instruction bytes and totals from the pinned build. The server and RPC remain trusted for the response. Anyone can replay the same bytes independently.
+
+For [ranked V3](../../README.md#ranked-v3), both wallets sign a funding memo binding the pitch commitment and browser turn keys. The payout memo binds the receipt and signed moves. Claims can append opcode 7 for a decisive game of up to 64 rounds after a successful simulation. Longer games, forfeits and unavailable simulations omit that instruction. A score disagreement stops the server from offering the claim. The immutable Rust V2 escrow checks the winner and referee signatures independently of the replay. The server still measures timing and decides forfeits.
 
 ## Local escrow candidates
 
-[GameV3.lean](GameV3.lean) adds one wallet-authorized session per seat, a salted seed commitment, referee co-signatures on each turn, integer scoring, overtime commitments, a 300-second response window and an expiry refund. Build with `./escrow/lean/build.sh --candidate` and run `node tests/v3.cjs` in LiteSVM. The additional whole-program spill check is unresolved for this candidate. Its timing service and session signing are not connected to the live game. Do not fund it.
+[GameV3.lean](GameV3.lean) adds one wallet-authorized session per seat, a salted seed commitment, referee co-signatures on each turn, integer scoring, overtime commitments, a 300-second response window and an expiry refund. Build with `./escrow/lean/build.sh --candidate` and run `node tests/v3.cjs` in LiteSVM. The additional whole-program spill check is unresolved for this candidate. The live server verifies turn signatures off-chain and uses V2 escrow for settlement. This candidate remains local. Do not fund it.
 
 ### V2 compatibility build
 
