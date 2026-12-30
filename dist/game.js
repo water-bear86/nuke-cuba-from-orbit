@@ -51,7 +51,7 @@ let w,h,u,ground,zx,zy,bx,ux,sy,px,view;
 let sparks=[],shudder=0,bannerEnd=0;
 let strikeLevel=0;
 const impactAt=.15,runAt=.82,jumpAt=.84,splashAt=1.70;
-let lastPlay=[],strikeReel=[],review=null,reviewed=false;
+let lastPlay=[],strikeReel=[],review=null,reviewed=false,skipNextHighlight=false;
 
 const $label=$('callout').firstElementChild, $sub=$('callout').lastElementChild;
 const main=$('game');
@@ -159,7 +159,10 @@ function resize(){
   u=Math.min(h,w*1.23);px=Math.max(1.6,Math.round(u*.004));ground=h*.932;
   zx=w*.5-u*.13;zy=ground-u*.181;bx=zx+u*.145;ux=bx+u*.234;
   sy=Math.max(h*.19,Math.min(h*.29,$('hud').getBoundingClientRect().bottom+u*.084+7));
-  const dh=Math.min(h,w*1.47),dw=Math.min(w,h*2.24);
+  // Widen the diamond on phones. Crop just the outer stands, leaving
+  // both foul-line fielders and every playable target visible.
+  const dw=Math.min(h*2.24,Math.max(w,Math.min(w*1.14,h*1.24)));
+  const dh=Math.min(h,dw/1.24);
   view={x:(w-dw)/2,y:h-dh,w:dw,h:dh};
   sparks=[];if(state==='pause')draw();
 }
@@ -288,8 +291,17 @@ function land(){
 function nextPlay(){
   if(game.over)finish();else windup();
 }
+// Decide once per completed play, independently of pitch generation, scoring
+// and the number of frames rendered. Never auto-cut two highlights in a row.
+function pickReplay(){
+  if(skipNextHighlight){skipNextHighlight=false;return false}
+  const roll=crypto.getRandomValues(new Uint32Array(1))[0];
+  skipNextHighlight=roll<.35*0x100000000;
+  return skipNextHighlight;
+}
 function highlight(){
-  if(reviewed)nextPlay();else instantReplay(true);
+  if(!reviewed&&pickReplay())instantReplay(true);
+  else nextPlay();
 }
 function advance(dt){
   if(state!=='play')return;
@@ -504,9 +516,45 @@ function homePlate(){
   g.fill();
   umpire(ux,ground-.009*u,u*.235,pose);
 }
+// Continue the star field above a wide skyline, without vertically
+// stretching the skyline or creating a second horizon on taller screens.
+function nightSky(end,edge){
+  if(end<=0)return;
+  const fade=g.createLinearGradient(0,0,0,end);
+  fade.addColorStop(0,'#030323');fade.addColorStop(.85,edge);
+  g.fillStyle=fade;g.fillRect(0,0,w,end+1);
+  const unit=Math.max(1,Math.round(u/520));
+  let seed=7421;
+  const star=()=>((seed=seed*16807%2147483647)/2147483647);
+  for(let i=1;i<end*w/(unit*unit*1270);i++){
+    const x=Math.floor(w*star()),y=Math.floor(end*star());
+    const size=i%11===0?2*unit:unit;
+    g.fillStyle=['#5855ad','#8e94c7','#f5ead9','#7266ca'][i%4];
+    g.fillRect(x,y,size,size);
+  }
+}
+function skyline(horizon,pan,zoom){
+  const width=Math.max(w,Math.min(h*1.53,w*1.78))*(1+.5*zoom);
+  const skyHeight=Math.min(h*694/941,width*694/1672)*(1+zoom*.12);
+  const left=(w-width)/2+pan,top=horizon-skyHeight;
+  nightSky(top,'#010153');
+  imageAt(art.park,left,top,width,skyHeight+1,[0,0,1672,694]);
+  return {left,width};
+}
+function parkScene(){
+  if(w/h>=1.53){imageAt(art.park,0,0,w,h);return}
+  const horizon=h*694/941;
+  const {left,width}=skyline(horizon,0,0);
+  const wall=h*730/941;
+  imageAt(art.park,left,horizon,width,wall-horizon+1,[0,694,1672,36]);
+  foreground(0,0,wall);
+}
+function foreground(pan,zoom,wall){
+  const width=Math.max(w,h*1672/941)*(1+.5*zoom);
+  imageAt(art.park,(w-width)/2+pan,wall,width,h*211/941+1,[0,730,1672,211]);
+}
 function plate(){
-  const fullW=Math.max(w,h*1.06);
-  imageAt(art.park,(w-fullW)/2,0,fullW,h);
+  parkScene();
   satellite();
   homePlate();
   if(phase==='pitch'||phase==='ready')target();
@@ -533,9 +581,7 @@ function plate(){
 // stretch of water behind the wall as the camera gets closer to it.
 function bay(pan,zoom,wall){
   const horizon=h*mix(694/941,.47,zoom);
-  const width=Math.max(w,h*1.06)*(1+.5*zoom),left=(w-width)/2+pan;
-  const skyHeight=h*(694/941)*(1+zoom*.12);
-  imageAt(art.park,left,horizon-skyHeight,width,skyHeight+1,[0,0,1672,694]);
+  const {left,width}=skyline(horizon,pan,zoom);
   imageAt(art.park,left,horizon,width,wall-horizon+2,[0,694,1672,36]);
   const water=g.createLinearGradient(0,horizon,0,wall);
   water.addColorStop(0,'#351b7b00');water.addColorStop(.26,'#292081d9');
@@ -551,7 +597,7 @@ function bay(pan,zoom,wall){
     g.fillRect(Math.floor(x*w),Math.floor(y),Math.ceil((.003+.002*(i%9)+depth*.017)*u),Math.ceil(u*.0025));
   }
   g.restore();
-  imageAt(art.park,left,wall,width,h*.24,[0,730,1672,211]);
+  foreground(pan,zoom,wall);
   g.save();g.translate(pan,wall-h*730/941);
   homePlate();
   const fall=clamp(age/.39,0,1);
@@ -753,13 +799,7 @@ function outfield(){
   const flight=phase==='fly',t=flight?clamp(age/fly.hang,0,1):1;
   const v=view;
   g.fillStyle='#07043b';g.fillRect(0,0,w,h);
-  if(v.y>0){
-    const bg=art.park;
-    imageAt(bg,0,0,w,v.y+1,[280,0,Math.min(bg.width-280,Math.round(w*310/v.y)),310]);
-    const fade=g.createLinearGradient(0,0,0,v.y);
-    fade.addColorStop(0,'#07043b00');fade.addColorStop(1,'#07043b');
-    g.fillStyle=fade;g.fillRect(0,0,w,v.y+1);
-  }
+  nightSky(v.y,'#00005b');
   imageAt(art.diamond,v.x,v.y,v.w,v.h);
   const [tx,ty]=mapPoint(fly.toX,fly.toY);
   const chase=clamp((t*fly.hang-.23)/(fly.hang-.23),0,1);
@@ -805,7 +845,8 @@ function outfield(){
     const [hx,hy]=mapPoint(.5,.882);
     const s=1-(1-t)**1.18;
     let x=mix(hx,tx,s),y=mix(hy,ty,s);
-    const lift=v.h*(fly.bunt?(fly.caught?.117:.044):fly.home?.28:.305);
+    const lift=v.h*(fly.bunt?(fly.caught?.117:.044):fly.home?.28:.305)
+      +(fly.bunt?0:v.y*(fly.home?.52:.34));
     const shadowY=y;
     y-=lift*4*t*(1-t);
     if(glove){
@@ -879,8 +920,106 @@ function remember(call,prior,flight){
   if(!game.strikes)strikeReel=[];
   reviewed=false;
 }
+// A low-resolution broadcast badge. Draw it once, then blit with nearest-neighbor
+// sampling so the stepped type, baseball seams and shadows stay sharp on phones.
+function replayBadge(){
+  if(art.replayBadge)return art.replayBadge;
+  const badge=document.createElement('canvas');
+  badge.width=302;badge.height=174;
+  const c=badge.getContext('2d');
+  const ink='#08062c',ice='#eafaff',red='#ef203f',gold='#ffed43';
+  function rect(x,y,w,h,color){c.fillStyle=color;c.fillRect(x,y,w,h)}
+  // Hand-set varsity lettering, seven rows per glyph.
+  const letters={
+    A:[14,27,27,31,27,27,27], E:[31,24,24,30,24,24,31],
+    I:[31,14,14,14,14,14,31], L:[24,24,24,24,24,24,31],
+    N:[25,29,29,31,23,23,19], P:[30,27,27,30,24,24,24],
+    R:[30,27,27,30,28,30,27], S:[15,24,24,14,3,3,30],
+    T:[31,31,14,14,14,14,14], Y:[27,27,27,14,4,4,4]
+  };
+  function word(title,y,size,depth,colors){
+    const x=Math.floor((badge.width-(title.length*6-1)*size)/2);
+    function layer(d,pad,color){
+      for(let i=0;i<title.length;i++){
+        letters[title[i]].forEach((bits,row)=>{
+          for(let col=0;col<5;col++)if(bits&(16>>col)){
+            const top=y+row*size+d-pad;
+            for(let line=top;line<top+size+pad*2;line++){
+              const slant=Math.round((100-line)*.16);
+              rect(x+(i*6+col)*size-d-pad+slant,line,size+pad*2,1,color||colors[row]);
+            }
+          }
+        });
+      }
+    }
+    layer(depth,5,ink);layer(0,5,ink);
+    for(let i=depth;i>0;i--)layer(i,1,i>depth/2?'#951340':red);
+    layer(0,1,ink);layer(0,0);
+  }
+  // Striped wings and a baseball with pixel seams.
+  for(const dir of [-1,1]){
+    c.save();c.translate(151,0);c.scale(dir,1);
+    for(let i=0;i<3;i++){
+      rect(7,34+i*11,110-i*14,9,ink);
+      rect(7,35+i*11,108-i*14,6,[gold,'#ff9522',red][i]);
+    }
+    c.restore();
+  }
+  for(let y=-34;y<=34;y++)for(let x=-34;x<=34;x++){
+    const radius=x*x+y*y;
+    if(radius>34*34)continue;
+    let color=radius>30*30?ink:radius>27*27?'#7298d9':
+      (x+7)**2+(y+9)**2>29*29?'#b1dfff':'#fffeef';
+    const seam=Math.abs(x)-15-y*y*.014;
+    if(radius<=30*30&&(Math.abs(seam)<1.2||Math.abs(seam)<4.4&&Math.abs((y+seam+32)%8-4)<1.45))color=red;
+    rect(151+x,37+y,1,1,color);
+  }
+  // Twin rewind triangles.
+  for(let y=-8;y<=8;y++){
+    const n=12-Math.abs(y)*1.25;
+    for(const x of [151,164])rect(x-Math.round(n),37+y,Math.round(n),1,ink);
+  }
+  word('INSTANT',62,4,4,['#fff',ice,ice,ice,'#ccedff','#a6d9ff','#85beff']);
+  word('REPLAY',98,8,9,['#fffdba','#fff767',gold,'#ffce19','#ffa51b','#ff7f15','#ff5518']);
+  for(const [x,y] of [[21,82],[285,79],[95,17],[218,21]]){
+    rect(x-2,y-6,4,12,gold);rect(x-6,y-2,12,4,gold);rect(x-2,y-2,4,4,ice);
+  }
+  return art.replayBadge=badge;
+}
+
+function drawStinger(t){
+  const progress=reduce?.5:t;
+  const badge=replayBadge(),scale=Math.min(w*.91/badge.width,h*.74/badge.height);
+  const enter=1-ease(clamp(progress/.2,0,1)),exit=ease(clamp((progress-.82)/.18,0,1));
+  g.save();
+  g.fillStyle='#100d4a';g.fillRect(0,0,w,h);
+  g.translate(w*.5,h*.5);g.rotate(-.085);
+  const span=w+h;
+  for(let i=0;i<24;i++){
+    g.rotate(TAU/24);g.beginPath();g.moveTo(0,0);
+    g.lineTo(span,-span*.068);g.lineTo(span,span*.068);g.closePath();
+    g.fillStyle='#191663';g.fill();
+  }
+  g.scale(scale,scale);
+  const length=span/scale;
+  g.fillStyle='#090634';g.fillRect(-length,-36,length*2,99);
+  for(let i=0;i<4;i++){
+    g.fillStyle=['#4334ad','#8063e6','#ff2748','#ffac27'][i];
+    g.fillRect(-length,-46+3*i,length*2,2);g.fillRect(-length,70-3*i,length*2,2);
+  }
+  g.fillStyle='#241f73';
+  for(let x=-Math.ceil(length/50)*50-100*progress;x<length+50;x+=50){
+    g.beginPath();g.moveTo(x,-23);g.lineTo(x-36,12);g.lineTo(x,47);
+    g.lineTo(x+22,47);g.lineTo(x-14,12);g.lineTo(x+22,-23);g.closePath();g.fill();
+  }
+  g.translate(114*enter-194*exit,0);
+  g.imageSmoothingEnabled=false;
+  g.drawImage(badge,-badge.width/2,-badge.height/2);
+  g.restore();
+}
+
 function replayScenes(quick){
-  const scenes=[];
+  const scenes=[{phase:'stinger',clip:lastPlay[0],offset:0,seconds:reduce?.55:.82,speed:1}];
   for(const clip of lastPlay){
     const add=(phase,end,speed=1,offset=0)=>scenes.push({phase,clip,offset,seconds:(end-offset)/speed,speed});
     if(!quick)add('pitch',clip.duration,1.32);
@@ -922,6 +1061,16 @@ function reviewSound(scene,from,to){
   }
 }
 function drawReview(scene,t){
+  const broadcast=$('broadcast');
+  if(broadcast.dataset.scene!==scene.phase){
+    broadcast.dataset.scene=scene.phase;
+    broadcast.querySelector('.channel').hidden=scene.phase==='stinger';
+  }
+  if(scene.phase==='stinger'){
+    $('ruling').textContent='';
+    drawStinger(t/scene.seconds);
+    return;
+  }
   // Lend the existing camera functions a frame, leaving the live play frozen.
   const live={phase,clock,age,pitch,fly,elapsed,pose,swung,missed,strikeLevel};
   const c=scene.clip;
@@ -934,8 +1083,7 @@ function drawReview(scene,t){
     swung=phase==='contact'?clock-t:missed&&phase==='pitch'?clock-elapsed+pitch.missAt:-8;
     let label='';
     if(phase==='ump'){
-      const width=Math.max(w,h*1.06);
-      imageAt(art.park,(w-width)/2,0,width,h);
+      parkScene();
       umpire(w*.5,h*.974,u*(.59+(reduce?0:.045*ease(t/1.4))),pose);
       label=t<(review.automatic?.2:.46)?'AFTER REVIEW…':'CALL STANDS!';
     }else if(phase==='escape'){
@@ -988,7 +1136,7 @@ function leaveReview(){
   if(!review)return;
   const {from,automatic}=review;
   cancelAnimationFrame(raf);state=from;review=null;main.dataset.view='play';
-  $('broadcast').hidden=true;
+  $('broadcast').hidden=true;delete $('broadcast').dataset.scene;
   sound.scene(state==='play'?'live':'quiet');
   if(automatic)nextPlay();
   draw();
@@ -1008,7 +1156,7 @@ function modal(label,title,copy,action,fn,other,second,withBack=false){
 function begin(){
   pvp.hide();
   cancelAnimationFrame(raf);
-  lastPlay=[];strikeReel=[];reviewed=false;
+  lastPlay=[];strikeReel=[];reviewed=false;skipNextHighlight=false;
   rack.el.hidden=true;startingPoints=career;earned=0;clearMoves();
   $('shade').hidden=true;$('cover').hidden=true;$('best').hidden=true;field.hidden=false;$('stop').hidden=false;
   main.dataset.view='play';$('prompt').textContent='';$('callout').hidden=true;
@@ -1062,7 +1210,7 @@ function rules(){
     <p>Tap, click or press <b>Space</b> when the ring turns <b>green</b>. Swing early for left field, late for right. A perfect hit clears the fence.</p>
     <p>Take wide pitches. Four balls earn a walk. Three strikes or a catch costs an out.</p>
     <p>Score <em>four runs</em> before three outs. A tie goes to extras.</p>
-    <p>Toly Cam automatically replays hits, catches and strikeouts. Tap <b>Skip</b> or press <b>Space</b> to get back to the game.</p>`,'Play ball',chooseBat,'Back',home);
+    <p>Toly Cam randomly picks hits, catches and strikeouts to replay. Tap <b>Skip</b> or press <b>Space</b> to get back to the game.</p>`,'Play ball',chooseBat,'Back',home);
 }
 function finish(){
   if(match){

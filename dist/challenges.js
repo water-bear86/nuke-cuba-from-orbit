@@ -12,6 +12,7 @@ window.dispatchEvent(new CustomEvent('wallet-standard:app-ready',{detail:walletA
 class ChallengeLobby {
   constructor(home,play){
     this.el=document.getElementById('lobby');this.card=document.getElementById('hillCard');
+    this.stake=Stakes.defaultEntry;
     this.play=play;this.home=home;this.version=0;
     document.getElementById('leaveHill').onclick=home;
   }
@@ -46,7 +47,7 @@ class ChallengeLobby {
   }
   async run(fn){
     const rev=this.version;this.busy=rev;
-    const buttons=this.card.querySelectorAll('button');
+    const buttons=this.card.querySelectorAll('button,input,select');
     const hint=this.card.querySelector('#hint');
     buttons.forEach(b=>b.disabled=true);hint.textContent='';
     try{await fn(rev)}
@@ -83,12 +84,68 @@ class ChallengeLobby {
       if(label)label.textContent=this.remaining(end);
     },500);
   }
+  quote(terms,approval=false){
+    if(!approval)return '<div class="entryLine">Entry <strong>'+Stakes.format(terms.entry)+' SOL</strong></div>';
+    return '<div class="prize" aria-live="polite"><div>Entry each<strong>'+Stakes.format(terms.entry)+' SOL</strong></div>'+
+      '<div>Winner receives<strong>'+Stakes.format(terms.prize)+' SOL</strong></div></div>';
+  }
+  stakePicker(){
+    const buttons=Stakes.presets.map(n=>'<button type="button" data-stake="'+n+'">'+Stakes.format(n)+'</button>').join('');
+    return '<div class="stakes"><div class="pickLabel" aria-live="polite">Entry <strong>'+Stakes.format(this.stake)+' SOL</strong></div>'+
+      '<div class="pickGrid" role="group" aria-label="Entry in SOL">'+buttons+'<button type="button" data-stake="custom">Custom</button></div>'+
+      '<label class="customSize" hidden>Custom SOL <input inputmode="decimal" placeholder="0.01 to 5" autocomplete="off" aria-describedby="stakeHelp"></label>'+
+      '<div id="stakeHelp" role="status" hidden>Enter 0.01 to 5 SOL, up to 4 decimals.</div></div>';
+  }
+  bindPicker(){
+    const picker=this.card.querySelector('.stakes');
+    if(!picker)return;
+    const buttons=picker.querySelectorAll('button'),label=picker.querySelector('label'),input=label.querySelector('input');
+    const value=picker.querySelector('.pickLabel strong'),hint=picker.querySelector('#stakeHelp');
+    const choose=(entry,custom)=>{
+      label.hidden=!custom;
+      for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.stake===(custom?'custom':String(entry))));
+      const ok=Stakes.valid(entry);
+      input.setAttribute('aria-invalid',String(!ok));hint.hidden=ok;
+      value.textContent=ok?Stakes.format(entry)+' SOL':'…';
+      if(ok)this.stake=entry;
+      const details=this.card.querySelector('.payoutRules p');
+      if(details)details.innerHTML=this.payoutRules(Stakes.terms(this.stake));
+    };
+    for(const button of buttons)button.onclick=()=>{
+      if(button.dataset.stake==='custom'){
+        if(label.hidden)input.value=Stakes.format(this.stake);
+        choose(Stakes.parse(input.value),true);input.focus();input.select();
+      }else choose(Number(button.dataset.stake),false);
+    };
+    input.oninput=()=>choose(Stakes.parse(input.value),true);
+    input.value=Stakes.format(this.stake);
+    choose(this.stake,!Stakes.presets.includes(this.stake));
+  }
+  selectedStake(){
+    const label=this.card.querySelector('.customSize');
+    if(label&&!label.hidden){
+      const input=label.querySelector('input');
+      const stake=Stakes.parse(input.value);
+      if(stake==null){input.focus();throw Error('Enter a valid stake.')}
+      return stake;
+    }
+    return this.stake;
+  }
+  payoutRules(terms){
+    const {entry,prize,house}=terms;
+    return '<strong>Payouts</strong><br>The house takes 3% of the two entries. The winner gets 97%. The loser gets 0 SOL.'+
+      '<br>At '+Stakes.format(entry)+' SOL each, the winner gets '+Stakes.format(prize)+' SOL and the house gets '+Stakes.format(house)+' SOL.'+
+      '<br>The host pays the entry network fee. The winner pays the claim network fee. Refunds return both stakes in full. The caller pays the refund network fee.';
+  }
+  payoutDetails(terms){
+    return '<details class="payoutRules"><summary>Payout rules</summary><p>'+this.payoutRules(terms)+'</p></details>';
+  }
   menu(){
     const {king,leaders,own,bids,open,latest,enabled}=this.info;
     const buttons=[];
     const lastId=this.read('last');
     if(own.length)buttons.push(['Your match',()=>this.open(own[0].id),'play']);
-    else if(enabled)buttons.push(['Play 1 SOL',()=>this.configure(null,'sol'),'play']);
+    else if(enabled)buttons.push(['Host duel',()=>this.configure(null,'sol'),'play']);
     if(enabled&&king&&!king.mine&&!own.length)buttons.push(['Challenge king',()=>this.configure(null,'bid'),'small alt']);
     if(bids.length&&!own.length)buttons.push(['Seat bids ('+bids.length+')',()=>this.matches('SEAT BIDS',bids),'small alt']);
     if(open.length&&!own.length)buttons.push(['Open games ('+open.length+')',()=>this.matches('OPEN GAMES',open),'small alt']);
@@ -96,35 +153,32 @@ class ChallengeLobby {
     if(lastId)buttons.push(['Last duel',()=>this.open(lastId)]);
     if(latest.length)buttons.push(['Receipts',()=>this.matches('RESULTS',latest)]);
     buttons.push(['Rules',()=>this.rules()]);
-    const {entry,prize,house}=this.info.terms;
-    const amount=value=>(value/1e9).toFixed(2);
     this.show('KING OF THE HILL',`
      <div class="lineup throne">
+       <img class="hillBanner" src="hill.webp" width="1440" height="480" alt="Umpire Toly and a red Lada on a hill above Havana at sunset">
        <div class="champ"><svg aria-hidden="true"><use href="#cup"/></svg><strong>${king?king.name:'VACANT'}</strong>
         <b>${king?king.streak+' IN A ROW':'OPEN'}</b></div>
-       <div class="prize"><div>Entry each<strong>${amount(entry)} SOL</strong></div>
-        <div>Winner takes<strong>${amount(prize)} SOL</strong></div></div>
+       ${this.stakePicker()}
        <div class="note">SOLANA MAINNET · ${enabled?'RANKED':'ENTRIES CLOSED'}</div>
        ${leaders.slice(0,3).map((x,i)=>'<div class="stat"><span>'+(i+1)+'. '+x.name+(x.king?' ★':'')+'</span><b>'+x.streak+' straight</b></div>').join('')}
      </div>
-     <p>${king?.mine?'You hold the crown. Keep winning or sit tight.':'Win the most in a row to take the crown. One loss resets your streak.'}</p>
-     <p class="note">House fee · ${amount(house)} SOL (3%)</p>
-     ${enabled?'':'<p>Ranked entries are closed. Free play is open.</p>'}
+     <p>${king?.mine?'You hold the crown. Keep winning or sit tight.':'Longest win streak takes the crown. One loss resets it.'}</p>
+
      <div class="nameSlot"></div>`,buttons);
-    this.nameBox();
+    this.nameBox();this.bindPicker();
     const first=this.card.querySelector('#actions .alt');
     const lastAlt=this.card.querySelectorAll('#actions .alt');
     if(first)lastAlt[lastAlt.length-1].after(document.createElement('br'));
     const fingerprint=({king,own,bids,open,leaders,latest,enabled})=>JSON.stringify({king,own,bids,open,leaders,latest,enabled});
     this.follow(null,async rev=>{
       const fresh=await this.request('lobby');
-      if(rev!==this.version||this.busy===rev||this.card.querySelector('input')===document.activeElement)return;
+      if(rev!==this.version||this.busy===rev||this.card.querySelector('input:focus'))return;
       if(fingerprint(fresh)!==fingerprint(this.info)){this.info=fresh;this.menu()}
     },9000);
   }
   matches(title,list){
-    this.show(title,'<p>1 SOL per player · Mainnet only</p>',
-      [...list.map(x=>[x.names.join(' vs ')+(x.bid?' ★':''),()=>this.open(x.id),'small alt']),['Back',()=>this.open()]]);
+    this.show(title,'<p>Entry per player · Mainnet only</p>',
+      [...list.map(x=>[Stakes.format(x.terms.entry)+' SOL · '+x.names.join(' vs ')+(x.bid?' ★':''),()=>this.open(x.id),'small alt']),['Back',()=>this.open()]]);
   }
   receipt(signature){
     return '<a target="_blank" rel="noopener" href="https://explorer.solana.com/tx/'+signature+'">Receipt ↗</a>';
@@ -133,9 +187,11 @@ class ChallengeLobby {
     this.show('THE RULES',`<div class="lineup">
       <p>Same bat, same six pitches. Uncaught hits count in feet. Equal score? One pitch each until someone wins.</p>
       <p>After the first player posts a score, the other has five minutes to reply or forfeits.</p>
-      <p><strong>Ranked · Mainnet only</strong><br>Both players sign for 1 SOL. Both entries lock in one match escrow. The host pays the entry network fee. The server times each swing as it arrives. Lag can affect hits. The server calls the winner, who signs to collect 1.94 SOL and pays the claim network fee. The house gets 0.06 SOL (3%). After 24 hours, unclaimed stakes can only be refunded to both players.</p>
+      <p><strong>Ranked · Mainnet only</strong><br>Pick 0.01 to 5 SOL. Your opponent matches that entry. The challenger sets the price of a seat bid. The king can accept or pass. Both players sign one escrow deposit.</p>
+      <p>The server times each swing and calls the winner. Lag can affect hits. Claim within 24 hours of matchup. After that, only refunds are available.</p>
       <p>The longest active winning streak holds the crown. A loss or forfeit resets your streak. Equal streaks go to whoever got there first.</p>
-      <p class="note">Challenge the king to end their streak. The king can pass. The longest surviving streak always leads, even if it belongs to someone else. Sitting out and free games leave your streak intact.</p>
+      <p class="note">Every ranked win counts once at any stake. Sitting out and free games leave your streak intact.</p>
+      <p class="ruleEnd">${this.payoutRules(Stakes.terms(this.stake))}</p>
     </div>`,[['Back to hill',()=>this.open()]]);
   }
   nameBox(){
@@ -153,10 +209,12 @@ class ChallengeLobby {
     const sol=mode!=='free',bid=mode==='bid'||room?.bid;
     const heading=bid?'SEAT BATTLE':room&&!sol?'BEAT '+room.players[0].score.feet+' FT':'HEAD TO HEAD';
     const list=this.wallets();
-    const rules=sol?`<p><strong>1 SOL EACH · MAINNET ONLY</strong></p>
-      <p>1.94 SOL to the winner · 0.06 SOL to the house (3%)</p>
+    if(sol&&!room)this.stake=this.selectedStake();
+    const rules=sol?`<p><strong>SOLANA MAINNET</strong></p>
+      ${room?this.quote(room.terms):this.stakePicker()}
       ${bid?'<p>Beat the king to break their streak. The longest active streak gets the crown.</p>':''}
       <p class="note">Both players sign one escrow deposit. The server calls the winner. Claim within 24 hours of matchup or both stakes become refundable. Host pays the entry network fee. Winner pays the claim network fee.</p>
+      ${this.payoutDetails(room?.terms||Stakes.terms(this.stake))}
       ${list.length?'<select aria-label="Solana wallet"></select>':'<p>Open in a Solana wallet browser with Mainnet enabled.</p>'}`:
       '<p class="note">Free duel · No wallet · No ranked wins</p>';
     this.show(heading,`<div class="lineup">${room?'Challenged by <b>'+room.players[0].name+'</b>':bid?'Offer the king a battle.':sol?'Post an open game or share your link.':'Play first. Send the link to a friend.'}
@@ -166,7 +224,7 @@ class ChallengeLobby {
         rev=>this.start(room?'join':bid?'bid':'create',sol?'sol':'free',room,rev,list),'play']]:[]),
       ...(room?.canAccept?[['Decline',rev=>this.cancel(room,rev)]]:[]),
       ['Back to hill',()=>this.open()]]);
-    this.nameBox();
+    this.nameBox();this.bindPicker();
     const select=this.card.querySelector('select');
     if(select)list.forEach((w,i)=>select.add(new Option(w.name,String(i))));
   }
@@ -191,9 +249,10 @@ class ChallengeLobby {
     return account;
   }
   async start(action,mode,room,rev,list){
-    const name=this.card.querySelector('input').value.trim();
+    const name=this.card.querySelector('.nameSlot input').value.trim();
     if(!/^[A-Za-z0-9_]{2,12}$/.test(name))throw Error('Use 2 to 12 letters, numbers or underscores.');
     this.save('name',name);
+    const stake=mode==='sol'?(room?room.terms.entry:this.selectedStake()):undefined;
     let login;
     if(mode==='sol'){
       if(!this.info.enabled||this.info.network!=='solana:mainnet')throw Error('Ranked entries are closed.');
@@ -206,8 +265,9 @@ class ChallengeLobby {
       login={wallet:account.address,time,signature:btoa(String.fromCharCode(...signature))};
     }
     if(this.version!==rev)return;
-    const data=await this.request(action,{name,mode,room:room?.id,login,reign:this.info.king?.id});
+    const data=await this.request(action,{name,mode,stake,room:room?.id,login,reign:this.info.king?.id});
     if(this.version!==rev)return;
+    if(mode==='sol'&&data.terms?.entry!==stake)throw Error('Entry changed. Refresh the match.');
     if(data.id)this.save('last',data.id);
     if(mode==='sol')this.room(data);
     else await this.play({...data,target:room?.players[0].score?.feet});
@@ -263,13 +323,14 @@ class ChallengeLobby {
   room(data){
     const {players,seat,winner,id,mode,phase,round,deadline}=data;
     const final=winner!==undefined,sol=mode==='sol';
+    const entry=sol?Stakes.format(data.terms.entry):'',prize=sol?Stakes.format(data.terms.prize):'';
     const title=data.refunded?'REFUNDED':data.canRefund?'REFUND READY':final?(winner===seat?'YOU WIN':seat<0?'FINAL SCORE':'YOU LOSE'):
       phase==='closed'?'CLOSED':round?'SUDDEN DEATH':data.bid?'SEAT BATTLE':'CHALLENGE';
     const buttons=[];
     let detail='',poll=false,end=null;
     if(data.refunded||data.canRefund){
       if(final)detail+='<p>'+players[winner].name+' won. The claim window has closed.</p>';
-      detail+='<p>Both players get their 1 SOL back. No house fee.</p>';
+      detail+='<p>Both players get their '+entry+' SOL back.</p>';
       if(data.refunded)detail+=this.receipt(data.refunded);
       else{
         poll=true;
@@ -282,14 +343,14 @@ class ChallengeLobby {
     }else if(final){
       if(data.forfeit)detail+='<p>'+players[1-winner].name+' ran out of time.</p>';
       if(sol){
-        detail+='<p><strong>'+players[winner].name+' wins 1.94 SOL</strong><br>House fee · 0.06 SOL (3%)</p>';
+        detail+='<p><strong>'+players[winner].name+' wins '+prize+' SOL</strong></p>';
         detail+='<p>'+data.streak+' in a row for '+players[winner].name+'.</p>';
         if(data.crowned)detail+='<p>'+data.crowned+' takes the crown!</p>';
         if(data.paid)detail+=this.receipt(data.paid);
         else if(data.claimPending)detail+='<p>Confirming on Mainnet…</p>';
         else if(winner===seat){
           detail+='<p class="note">Sign to collect. You pay the network fee.</p>';
-          buttons.push(['Claim 1.94 SOL',rev=>this.sign(data,rev,true),'play']);
+          buttons.push(['Claim '+prize+' SOL',rev=>this.sign(data,rev,true),'play']);
         }else detail+='<p>Waiting for the winner to claim.</p>';
         poll=!data.paid;
       }
@@ -297,9 +358,9 @@ class ChallengeLobby {
     }else if(phase==='closed'){
       detail='<p>Entry closed. No duel funded.</p>';
     }else if(phase==='sign'&&seat>=0){
-      detail='<p>One escrow locks both 1 SOL entries. The host pays the entry network fee. The server calls the winner, who signs and pays the claim fee.</p><p>1.94 SOL winner · 0.06 SOL house (3%)</p>';
+      detail='<p>One escrow locks both entries. The host pays the entry network fee. The server calls the winner, who signs and pays the claim network fee.</p>'+this.payoutDetails(data.terms);
       if(data.signed)detail+='<p>Signed. Waiting for the other player…</p>';
-      else buttons.push(['Approve 1 SOL',rev=>this.sign(data,rev),'play']);
+      else buttons.push(['Approve '+entry+' SOL',rev=>this.sign(data,rev),'play']);
       end=data.expires;poll=true;
     }else if(phase==='confirm'){
       detail='<p>Confirming both entries on Mainnet…</p>';poll=true;
@@ -331,7 +392,7 @@ class ChallengeLobby {
       const value=!p?'Waiting':p.score?p.score.feet+' FT':phase==='open'?'Ready':'Entry';
       return '<div class="stat"><span>'+(winner===i?'★ ':'')+(p?.name||'OPEN')+(i===seat?' (you)':'')+'</span><b>'+value+'</b></div>';
     }).join('');
-    this.show(title,'<div class="lineup">'+seats+'</div><p class="note">'+(sol?'1 SOL EACH · MAINNET ONLY':'Free duel')+'</p>'+detail,buttons);
+    this.show(title,'<div class="lineup">'+seats+(sol?this.quote(data.terms,phase==='sign'&&seat>=0):'')+'</div><p class="note">'+(sol?'SOLANA MAINNET':'Free duel')+'</p>'+detail,buttons);
     const link=this.card.querySelector('input');if(link)link.value=location.origin+'/?duel='+id;
     if(poll&&(seat>=0||mode==='free'&&players.length===1))this.follow(end,async rev=>{
       const fresh=await this.request('status',{room:id,mode});

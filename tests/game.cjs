@@ -34,6 +34,7 @@ for(const [width,height,reduced=false] of [[1280,720],[390,844],[844,390],[360,7
  $('hud').getBoundingClientRect=()=>({bottom:width===390?67:76});
  win.Ballgame=G;
  win.eval(code('duel.js')+'\nwindow.Duel=Duel;');
+ win.eval(code('stakes.js')+'\nwindow.Stakes=Stakes;');
  win.eval(code('challenges.js')+'\nwindow.ChallengeLobby=ChallengeLobby;');
  win.eval(code('sound.js')+'\nwindow.ArcadeSound=ArcadeSound;');
  win.eval(code('rack.js')+'\nwindow.BatRack=BatRack;');
@@ -42,6 +43,8 @@ for(const [width,height,reduced=false] of [[1280,720],[390,844],[844,390],[360,7
  win.assets=assets;win.eval(patched.replace(/\}\)\(\);\s*$/, `
 const singe=scorchedFielder;
 scorchedFielder=(...args)=>{window.sootCount++;singe(...args)};
+// Force every eligible highlight in this harness to cover scoring and skip paths.
+pickReplay=()=>true;
 window.qa={advance,draw,get phase(){return phase},get state(){return state},get match(){return game},get pitch(){return pitch},get flight(){return fly},get elapsed(){return elapsed},get wait(){return waiting},get damage(){return strikeLevel},forceStrike:()=>pitch.wide=false,forceBall:()=>pitch.wide=true};
 })();`));
  const q=win.qa;
@@ -65,8 +68,8 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
   assert(['result','escape','orbit'].includes(q.phase),'routine pitch interrupted');
   const snapshot=()=>JSON.stringify([q.match.runs,q.match.outs,q.match.points,q.match.bases,win.localStorage.getItem('fudel.career')]);
   const frozen=snapshot(),seen=new Set();
-  assert(!$('broadcast').hidden);
-  for(let i=1,now=win.performance.now();q.state==='replay'&&i<=65;i++){
+  assert(!$('broadcast').hidden);assert.equal($('broadcast').dataset.scene,'stinger');
+  for(let i=1,now=win.performance.now();q.state==='replay'&&i<=85;i++){
     nextFrame(now+i*80);
     if(q.state==='replay')seen.add($('ruling').textContent);
   }
@@ -84,7 +87,7 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
   if(from==='play')key('KeyR');else $('watch').click();
   assert.equal(q.state,'replay');assert.equal($('broadcast').hidden,false);
   key('Space');assert.equal(q.state,from);assert.equal(snapshot(),before);
-  key('KeyR');assert.equal(q.state,'replay');
+  key('KeyR');assert.equal(q.state,'replay');assert.equal($('broadcast').dataset.scene,'stinger');
   const seen=new Set();
   for(let i=1,now=win.performance.now();q.state==='replay'&&i<240;i++){
     nextFrame(now+i*80);
@@ -229,8 +232,9 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  $('versus').click();await tick();
  assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/KING OF THE HILL/);
  assert.match($('hillCard').textContent,/SOLANA MAINNET/);
- assert($('hillCard').textContent.includes('Winner takes1.94 SOL'));
- assert($('hillCard').textContent.includes('House fee · 0.06 SOL (3%)'));
+ assert.equal($('hillCard').querySelector('.throne .hillBanner').getAttribute('src'),'hill.webp');
+ assert.equal($('hillCard').querySelector('.pickLabel').textContent,'Entry 1 SOL');
+ assert.doesNotMatch($('hillCard').textContent,/house|3%|winner takes|winner receives|1[.]94 SOL/i);
  assert.doesNotMatch($('hillCard').textContent,/hold time|pot|60:00|0[.]44/i);
  assert.doesNotMatch($('hillCard').textContent,/Play 1 SOL|DEVNET/);
  const clickPvP=async label=>{
@@ -238,6 +242,21 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
    assert(button,label+' not available: '+$('hillCard').textContent);
    button.click();await tick();
  };
+ const picks=$('hillCard').querySelectorAll('[data-stake]');
+ assert.equal(picks.length,8);
+ for(const b of Array.from(picks).slice(0,-1)){
+   b.click();assert.equal(b.getAttribute('aria-pressed'),'true');
+   assert.equal($('hillCard').querySelector('.pickLabel strong').textContent,b.textContent+' SOL');
+ }
+ picks[7].click();
+ const input=$('hillCard').querySelector('.customSize input');
+ input.value='5.0001';input.dispatchEvent(new win.Event('input'));assert(!$('stakeHelp').hidden);
+ input.value='0.1234';input.dispatchEvent(new win.Event('input'));assert($('stakeHelp').hidden);
+ assert.match($('hillCard').textContent,/Entry 0[.]1234 SOL/);
+ await clickPvP('Rules');assert.match($('hillCard').querySelector('.ruleEnd').textContent,/3%/);
+ assert.match($('hillCard').querySelector('.ruleEnd').textContent,/0[.]007404 SOL/);
+ await clickPvP('Back to hill');assert.match($('hillCard').textContent,/Entry 0[.]1234 SOL/);
+ console.log('PASS seven sizes, custom entry preview, precision, validation and payout rules');
  const playHill=async()=>{
    await clickPvP('Practice');assert.equal(q.state,'play');
    assert(q.match instanceof win.Duel);
@@ -277,7 +296,7 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
   players:[{id:'A',wallet:'AA',name:'ALEX'},{id:'B',wallet:'BB',name:'BILL'}]};
  start(duel,later.now);
  const status=()=>({...summary(duel,'A',later.now),phase:duel.winner==null?'play':'final',
-  paid:'test',streak:1,crowned:'ALEX'});
+  terms:win.Stakes.terms(123400000),paid:'test',streak:1,crowned:'ALEX'});
  const act=(i,b)=>playPitch(duel,i,b,later.now,later.now);
  Object.defineProperty(win.performance,'now',{value:()=>later.now});
  const other=async()=>{
@@ -308,7 +327,7 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  await tick();
  assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/YOU WIN/);
  assert.match($('hillCard').textContent,/1 in a row for ALEX/);
- assert.match($('hillCard').textContent,/ALEX wins 1[.]94 SOL/);
+ assert.match($('hillCard').textContent,/ALEX wins 0[.]239396 SOL/);
  assert.equal(duel.winner,0);assert.equal(duel.players[0].score.feet,2850);
  console.log('PASS ranked server pitch sequence, one live swing per pitch, result and streak');
  $('leaveHill').click();assert.equal(q.state,'home');
