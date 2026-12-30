@@ -14,9 +14,13 @@ LEAN_PATH="$tmp" lean -DwarningAsError=true --run Results.lean > "$tmp/results.c
   cat "$tmp/results.csv" >&2
   exit 1
 }
+LEAN_PATH="$tmp" lean -DwarningAsError=true --run Bunts.lean > "$tmp/bunts.csv" || {
+  cat "$tmp/bunts.csv" >&2
+  exit 1
+}
 case "${1-}" in
-  --write) cp "$tmp/vectors.csv" "$tmp/results.csv" . ;;
-  '') diff -u vectors.csv "$tmp/vectors.csv" && diff -u results.csv "$tmp/results.csv" || exit 1 ;;
+  --write) cp "$tmp/vectors.csv" "$tmp/results.csv" "$tmp/bunts.csv" . ;;
+  '') for file in vectors.csv results.csv bunts.csv; do diff -u "$file" "$tmp/$file"; done ;;
   *) echo 'Usage: ./check.sh [--write]' >&2; exit 2 ;;
 esac
-echo "Checked Lean rules and $(($(wc -l < vectors.csv) - 1)) parity vectors plus $(($(wc -l < results.csv) - 1)) histories"
+echo "Checked Lean rules and $(($(wc -l < vectors.csv) - 1)) parity vectors, $(($(wc -l < results.csv) - 1)) histories and $(($(wc -l < bunts.csv) - 1)) bunt cases"

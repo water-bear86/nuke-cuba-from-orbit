@@ -7,7 +7,19 @@ The model in [Rules.lean](Rules.lean) uses the standard library of Lean 4.19.0. 
 cargo test --locked --manifest-path rust/Cargo.toml
 ```
 
-The first command checks the proofs with warnings treated as errors. It runs [Vectors.lean](Vectors.lean) and compares the output against [vectors.csv](vectors.csv). To update the fixture after an intentional rule change, run `./proofs/check.sh --write`, inspect the diff and rerun the Rust tests. The script uses a temporary directory and has no package dependencies.
+The first command checks the proofs with warnings treated as errors. It runs [Vectors.lean](Vectors.lean), [Results.lean](Results.lean) and [Bunts.lean](Bunts.lean) and compares each output against its checked-in CSV. To update the fixtures after an intentional rule change, run `./proofs/check.sh --write`, inspect the diff and rerun the Rust tests. The script uses a temporary directory and has no package dependencies.
+
+## Proof of Bunt
+
+The [walk-off match](examples/walkoff.json) was tied at 1,425 feet. Fudel bunted the first pitch of overtime 24 feet to win. Replay the example offline.
+
+```sh
+node scripts/check-result.cjs proofs/examples/walkoff.json
+```
+
+For each player, [Bunts.lean](Bunts.lean) takes validated duel turns, keeping only the timestamps of swings marked as bunts. It rebuilds the pitches from the round seeds, checks timing and computes whether any of the seven fielders could make the catch. The theorems characterize every qualifying hit in both directions, bound and count the hits, and identify the earliest round and pitch. Misses, catches, other moves and incomplete turns earn nothing.
+
+The proofs describe this executable model. They assume the transcript has passed validation. Lean and Rust use floating-point arithmetic, with square root in Lean and `hypot` in Rust for fielding distance. [bunts.csv](bunts.csv) compares 264 examples across all six pitches, including the wider fifth pitch. Each row gives the seed, one-based pitch, swing time in milliseconds and credited feet (zero for no hit). The Rust tests replay these inputs as practice receipts and check the actual walk-off receipt. These checks do not prove bit-for-bit equivalence, solo physics, player identity or input authenticity.
 
 ## What the theorems cover
 
