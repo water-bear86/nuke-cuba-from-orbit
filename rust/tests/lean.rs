@@ -50,3 +50,36 @@ fn agrees_with_lean() {
     }
     assert_eq!(coverage.len(), 12);
 }
+
+#[test]
+fn match_history_agrees_with_lean() {
+    let cases = include_str!("../../proofs/results.csv");
+    let mut lines = cases.lines();
+    assert_eq!(lines.next(), Some("history,expected"));
+    let distance = |x: &str| {
+        if x == "-" {
+            None
+        } else {
+            Some(x.parse::<u64>().unwrap())
+        }
+    };
+    let mut count = 0;
+    for row in lines {
+        let (history, label) = row.split_once(',').unwrap();
+        let innings: Vec<_> = history
+            .split('|')
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                let (a, b) = s.split_once(':').unwrap();
+                [distance(a), distance(b)]
+            })
+            .collect();
+        assert_eq!(
+            orbital::receipt::decide(&innings).unwrap_or(2),
+            label.parse::<usize>().unwrap(),
+            "{row}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 821);
+}

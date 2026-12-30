@@ -21,6 +21,10 @@ The first command checks the proofs with warnings treated as errors. It runs [Ve
 
 These are proofs about executable Lean definitions. The Rust tests compare selected input and output pairs. They do not prove full source equivalence or verify the deployed binary, the wallet software, network timing, transaction persistence, signature verification, the referee’s honesty or eventual match completion. Escrow proofs assume a valid account record, successful transfers, sufficient destination capacity and correct signature flags. The integer model uses natural numbers and assumes nonnegative timestamps and representable inputs.
 
+## Scored histories
+
+[Results.lean](Results.lean) proves that each preceding inning of an accepted transcript must be a complete tie, the last inning determines a unique seat, and adding previous tied distances preserves the winner. In [results.csv](results.csv), each inning is a pair of distances separated by a colon, with a dash for an unfinished player. A single unfinished seat is admissible only in the last round with a recorded forfeit, which the Rust verifier checks separately. The labels are 0 for host, 1 for guest, and 2 for invalid. These Lean definitions take the distances as input. They do not prove the flight physics or certify the recorded inputs.
+
 ## Fixture format
 
 Each record has a rule tag followed by five unsigned integers. Unused inputs are zero. Boolean values use 1 for true and 0 for false.

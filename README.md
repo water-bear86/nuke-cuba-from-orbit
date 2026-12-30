@@ -74,6 +74,14 @@ This builds an unsigned Mainnet transaction from the escrow account itself. Veri
 
 ## Final Call
 
+<img src="proofs/examples/overtime.svg" alt="Sample trophy from a free match decided in overtime" width="320">
+
+The [sample match](proofs/examples/overtime.json) tied at 1,425 feet before Fudel hit a 475-foot homer in overtime. This is a preview game with no mint or payment. Check it from the repository root.
+
+```sh
+node scripts/check-result.cjs proofs/examples/overtime.json
+```
+
 Choose **Check result** or **Copy proof** on a new game's final screen. The verifier runs the same Rust scoring code locally. Solo results carry pitch rolls, bat choice and swing times. Practice and 1v1 results carry pitch seeds and accepted inputs. Previous innings must tie. Both players must finish the last inning with unequal scores unless a forfeit is recorded. Partial innings earn no distance.
 
 The game only publishes a duel record once a winner exists. A share link to an archived duel includes its SHA-256 digest. The public transcript includes player names, result, match ID, rounds and any forfeit deadline. Session tokens, private wallet material and live pitch credentials stay out. Solo and practice links carry a local transcript in the URL fragment. Save JSON for a portable copy. Older matches without complete records do not get reconstructed.

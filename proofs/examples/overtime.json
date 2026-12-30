@@ -1,0 +1,83 @@
+{
+  "digest": "4abeac993cf7595df45a3d37b1841da4bc591a5db14307822270191e5a7b0cfc",
+  "receipt": {
+    "v": 1,
+    "mode": "free",
+    "id": "f5c9f672c5d073b070786595",
+    "players": [
+      {
+        "name": "FUDEL",
+        "score": {
+          "feet": 1900,
+          "hr": 4,
+          "hits": 4
+        }
+      },
+      {
+        "name": "TREMP",
+        "score": {
+          "feet": 1425,
+          "hr": 3,
+          "hits": 3
+        }
+      }
+    ],
+    "rounds": [
+      {
+        "seed": 2457752006,
+        "inputs": [
+          [
+            [
+              1667,
+              ""
+            ],
+            [
+              1572,
+              ""
+            ],
+            [
+              1476,
+              ""
+            ],
+            null,
+            null,
+            null
+          ],
+          [
+            [
+              1667,
+              ""
+            ],
+            [
+              1572,
+              ""
+            ],
+            [
+              1476,
+              ""
+            ],
+            null,
+            null,
+            null
+          ]
+        ]
+      },
+      {
+        "seed": 324195013,
+        "inputs": [
+          [
+            [
+              1525,
+              ""
+            ]
+          ],
+          [
+            null
+          ]
+        ]
+      }
+    ],
+    "winner": 0,
+    "forfeit": null
+  }
+}
