@@ -50,3 +50,11 @@ button,.play{display:inline-grid;place-items:center;border:2px solid #928fd1;bac
 #bunts h3{font:clamp(13px,3.8vw,19px)/1.55 Press,monospace;text-transform:uppercase;transform:skewX(-8deg);text-shadow:0 2px #b7144b}
 #bunts p{font-size:clamp(13px,3.5vw,17px);overflow-wrap:anywhere}
 #bunts p:nth-of-type(odd){margin-top:.45em;color:var(--aqua)}
+#chain{margin:1em auto;padding:1em .3em;border-block:2px solid var(--line);text-align:center}
+#chain h3,#example a,#chain a{color:var(--aqua)}
+#chain .actions{margin-top:.65em}
+#chain a,#example a{text-decoration:underline;text-underline-offset:.25em;font-size:14px}
+#chainStatus{font:400 15px/1.45 system-ui,sans-serif;max-width:46ch;margin:.35em auto 0}
+#chain button:disabled{opacity:.65;cursor:wait}
+#chain[data-state=error] #chainStatus{color:#ffa689}
+#example{margin:1.6em auto}

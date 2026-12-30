@@ -29,3 +29,18 @@ compiler="$svm/.lake/build/bin/lean-svm"
 "$compiler" build Escrow Duel.entrypoint --certify -o "$out/escrow.tmp.so"
 "$compiler" certify Escrow Duel.entrypoint --check-spill "$out/escrow.tmp.so"
 mv "$out/escrow.tmp.so" "$out/escrow.so"
+
+# Separate, stateless scoring program. No escrow instructions or transfers.
+lean -DwarningAsError=true Scoring.lean -o "$out/Scoring.olean"
+lean -DwarningAsError=true Verifier.lean -o "$out/Verifier.olean"
+"$compiler" build Verifier Duel.V3.verify --certify -o "$out/verifier.tmp.so"
+"$compiler" certify Verifier Duel.V3.verify --check-spill "$out/verifier.tmp.so"
+mv "$out/verifier.tmp.so" "$out/verifier.so"
+
+# This candidate has no production integration. Its secondary spill certificate
+# is unresolved. Opt into building it strictly for local transaction tests.
+if [ "${1:-}" = "--candidate" ]; then
+  lean -DwarningAsError=true GameV3.lean -o "$out/GameV3.olean"
+  "$compiler" build GameV3 Duel.V3.entrypoint --certify -o "$out/v3.so"
+  "$compiler" certify GameV3 Duel.V3.entrypoint --check-frame-layout "$out/v3.so"
+fi

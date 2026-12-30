@@ -1,5 +1,6 @@
 //! One baseball engine for the browser and referee. The referee rebuilds every
 //! pitch from a seed and only accepts a timestamp and a swing direction.
+pub mod ranked_v3;
 mod solo_receipt;
 use crate::rules::pitches;
 use serde::{Deserialize, Serialize};
@@ -343,6 +344,8 @@ struct Game {
     #[serde(skip_serializing_if = "Option::is_none")]
     seed: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    scoring: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     limit: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     inputs: Option<Vec<Value>>,
@@ -396,7 +399,12 @@ impl Game {
             if id >= limit {
                 return Err("Round complete".into());
             }
-            Pitch::duel(self.seed.unwrap_or_default(), id)
+            let seed = self.seed.unwrap_or_default();
+            let mut pitch = Pitch::duel(seed, id);
+            if self.scoring == Some(3) {
+                pitch.duration = f64::from(ranked_v3::target_ms(seed, id)) / 1000.;
+            }
+            pitch
         } else {
             Pitch::solo(id, &BATS[self.bat], rolls)?
         };
@@ -535,11 +543,26 @@ pub fn dispatch(action: &str, args: Value) -> Result<Value, String> {
             }
             return Ok(json!(Game::solo(bat)));
         }
-        "game.duel" => return Ok(json!(Game::duel(seed(), extra))),
+        "game.duel" => {
+            let mut game = Game::duel(seed(), extra);
+            if args["scoring"] == 3 {
+                game.scoring = Some(3);
+            }
+            return Ok(json!(game));
+        }
         "game.score" => return score(seed(), &args["inputs"], extra),
+        "game.score_v3" => return ranked_v3::score_game(&args),
+        "game.score_round_v3" => {
+            return ranked_v3::score_round(read(&args["seed"])?, &args["inputs"], extra)
+        }
         "game.swing" => {
-            let pitch = read(&args["pitch"])?;
-            let Some(flight) = swing(&pitch, &args["input"])? else {
+            let pitch: Pitch = read(&args["pitch"])?;
+            let flight = if args["scoring"] == 3 {
+                ranked_v3::swing(read(&args["seed"])?, pitch.id, &args["input"])?
+            } else {
+                swing(&pitch, &args["input"])?
+            };
+            let Some(flight) = flight else {
                 return Ok(Value::Null);
             };
             let mut out = json!(flight);

@@ -5,6 +5,7 @@ const {createHash,createPrivateKey,createPublicKey}=require('node:crypto');
 const {call}=require('./orbital.js');
 const {BOOK}=require('./crown.cjs');
 const {summary}=require('./rounds.cjs');
+const {mainnetReplay,example}=require('./mainnet-replay.cjs');
 const {issue}=require('./trophies.cjs');
 const {freeClaim}=require('./free-trophy.cjs');
 const {art}=require('./trophy-art.cjs');
@@ -82,16 +83,22 @@ function results(store,{issuer,roles={},free=false}={}){
   }
   async function read(digest){
     check(typeof digest==='string'&&digestPattern.test(digest),'Invalid proof ID.');
-    const receipt=await store.read('proof-'+digest);
+    const receipt=digest===example.digest?example.receipt:await store.read('proof-'+digest);
     check(receipt&&hash(receipt)===digest,'Proof not found.',404);
     return {receipt,bunts:replay(receipt).bunts};
   }
   async function serve(query,res){
-    const kind=['proof','card','metadata'].find(k=>Object.hasOwn(query,k));
+    const kind=['proof','card','metadata','replay'].find(k=>Object.hasOwn(query,k));
     const digest=query[kind],{receipt,bunts}=await read(digest);
     res.setHeader('Cache-Control','public, max-age=3600, immutable');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Access-Control-Allow-Origin','*');
+    if(kind==='replay'){
+      res.setHeader('Cache-Control','private, no-store');
+      const data=await mainnetReplay(receipt,digest);
+      res.setHeader('Cache-Control','public, s-maxage=60, max-age=0');
+      return res.status(200).json(data);
+    }
     if(kind==='card'){
       res.setHeader('Content-Security-Policy',"default-src 'none'; sandbox");
       res.setHeader('Content-Type','image/svg+xml; charset=utf-8');

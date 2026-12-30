@@ -64,6 +64,49 @@
     });
     badge.hidden=false;
   }
+  const program='3hWGiDjq4RtDDYADhALWMPoDfad9B1J4s3Hr19w5F1HH';
+  const example='cac315d4ac826c0edcd17a72efa9a29a6c0393b4f2e254ae567def61828fe1b6';
+  function chainReplay(record,result,hash){
+    const demo=hash===example;
+    if(!(demo||record.scoring===3)||record.mode!=='free'||result.forfeit||record.rounds.length>96)return;
+    const ticket=revision,box=$('chain'),button=$('recheck'),link=$('explorer'),status=$('chainStatus');
+    const url='/api/pvp?replay='+hash;
+    box.hidden=false;box.dataset.state='';
+    button.hidden=false;button.disabled=false;button.textContent='Check on Mainnet';
+    status.textContent='Replay this score in a Solana simulation. No wallet or fee.';
+    button.onclick=async()=>{
+      button.disabled=true;
+      status.textContent=demo?'Reading the finalized replay…':'Running the Mainnet scoring program…';
+      try{
+        const response=await fetch(url,{redirect:'error'});
+        if(!response.ok&&response.status!==409)throw Error();
+        const data=await response.json();
+        if(ticket!==revision)return;
+        if(!response.ok||data.program!==program||data.digest!==hash||data.scoring!==3||
+           data.kind!==(demo?'finalized':'simulation')||!Number.isSafeInteger(data.slot)||
+           !Array.isArray(data.scores)||data.scores.length!==2||
+           !result.score.every((p,i)=>p.feet===data.scores[i])||
+           (demo&&!/^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(data.signature))){
+          box.dataset.state='error';status.textContent='Replay mismatch. Check the original record.';
+          return;
+        }
+        box.dataset.state='matched';
+        status.textContent=(demo?'Mainnet transaction finalized':'Mainnet simulation matched')+' · '+
+          data.scores.map(number).join(' to ')+' ft · Slot '+number(data.slot);
+        link.href='https://explorer.solana.com/'+(demo?'tx/'+data.signature:'address/'+program);
+        link.textContent=demo?'View transaction ↗':'View program ↗';
+        $('wire').href=url;
+        link.hidden=$('wire').hidden=false;
+        button.hidden=true;
+      }catch{
+        if(ticket!==revision)return;
+        status.textContent='Solana replay unavailable. The local result is still valid.';
+        button.textContent='Retry replay';
+      }finally{if(ticket===revision)button.disabled=false}
+    };
+    if(demo){$('source').textContent='Exhibition game';$('example').hidden=true}
+    button.onclick();
+  }
   function display(record,result,hash,bytes,archive){
     const {mode,score}=result;
     $('mode').textContent=modes[mode];
@@ -77,6 +120,7 @@
     }else duel(record,result);
     showBunts(record,result.bunts);
     if(archive&&['free','sol'].includes(mode)){
+      chainReplay(record,result,hash);
       $('cardLink').hidden=$('metadata').hidden=false;
       $('card').onerror=()=>{$('cardLink').hidden=true};
       $('cardLink').href=$('card').src='/api/pvp?card='+hash;
@@ -120,6 +164,8 @@
     const url=new URL(location.href),digest=file?null:url.searchParams.get('proof');
     const archive=digest!==null;
     $('cardLink').hidden=$('metadata').hidden=$('scoreboard').hidden=$('save').hidden=true;
+    $('chain').hidden=$('wire').hidden=$('explorer').hidden=true;
+    $('example').hidden=false;$('recheck').onclick=null;
     $('save').onclick=null;
     $('mode').textContent=$('hash').textContent=$('outcome').textContent='';
     $('scores').replaceChildren();

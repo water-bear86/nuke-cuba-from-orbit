@@ -36,10 +36,12 @@ pub fn decide(history: &[[Option<u64>; 2]]) -> Option<usize> {
     }
 }
 fn replay_duel(r: &V) -> Check<V> {
-    exact(
-        r,
-        &["v", "mode", "id", "players", "rounds", "winner", "forfeit"],
-    )?;
+    let v3 = game::ranked_v3::enabled(r);
+    let mut fields = vec!["v", "mode", "id", "players", "rounds", "winner", "forfeit"];
+    if v3 {
+        fields.push("scoring");
+    }
+    exact(r, &fields)?;
     let id = r["id"].as_str().unwrap_or("");
     if id.len() != 24
         || !id
@@ -106,7 +108,11 @@ fn replay_duel(r: &V) -> Check<V> {
                 game::score(seed, &V::Array(padded), n > 0)?;
                 continue;
             }
-            let score = game::score_round(seed, turn, n, &mut bunts[i])?;
+            let score = if v3 {
+                game::ranked_v3::replay(seed, turn, n, &mut bunts[i])?
+            } else {
+                game::score_round(seed, turn, n, &mut bunts[i])?
+            };
             for key in ["feet", "hr", "hits"] {
                 let value = totals[i][key].as_u64().unwrap() + score[key].as_u64().unwrap();
                 totals[i][key] = value.into();

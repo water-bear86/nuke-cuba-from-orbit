@@ -29,6 +29,14 @@
       <h3 id="outcome"></h3>
       <div id="scores"></div>
       <section id="bunts" aria-label="Proof of Bunt" hidden></section>
+      <section id="chain" hidden aria-label="Solana replay">
+        <h3>Proof of Game</h3>
+        <p id="chainStatus" role="status"></p>
+        <div class="actions"><button id="recheck" type="button">Check on Mainnet</button>
+          <a id="explorer" target="_blank" rel="noopener noreferrer" hidden></a>
+          <a id="wire" target="_blank" rel="noopener noreferrer" hidden>Replay data</a>
+        </div>
+      </section>
       <p id="scope">This checks scoring from the recorded inputs. It cannot confirm who played, when they swung or whether a payout occurred.</p>
       <div class="digest"><label for="hash">SHA-256</label><output id="hash"></output></div>
     </section>
@@ -40,6 +48,7 @@
     </div>
     <p id="uploadNote">Files up to 2 MiB stay on your device.</p>
   </article>
+  <p id="example"><a href="?proof=cac315d4ac826c0edcd17a72efa9a29a6c0393b4f2e254ae567def61828fe1b6">See the 24-foot walk-off on Solana ↗</a></p>
   <noscript>Enable JavaScript to check the game record.</noscript>
 </main>
 <script src="orbital.js"></script>

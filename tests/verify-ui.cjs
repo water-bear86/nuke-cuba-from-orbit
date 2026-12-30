@@ -92,6 +92,21 @@ const offline=()=>{throw Error('Unexpected request')};
       assert.equal(state(),'error');assert.equal($('scoreboard').hidden,true);
     });
   }
+  const replayApi=require('../dist/mainnet-replay.cjs'),demo=replayApi.example;
+  const result=await replayApi.mainnetReplay(demo.receipt,demo.digest,offline);
+  assert.equal(result.kind,'finalized');
+  assert.deepEqual(result.scores,[1449,1425]);
+  assert.equal(Buffer.from(result.instruction,'base64').length,37);
+  for(const mismatch of [false,true]){
+    await page('?proof='+demo.digest,async url=>Response.json(url.includes('?proof=')?demo:
+      mismatch?{...result,scores:[1449,0]}:result),async({$,state})=>{
+      for(let i=0;i<50&&!$('chain').dataset.state;i++)await new Promise(r=>setTimeout(r,5));
+      assert.equal(state(),'pass');
+      assert.equal($('chain').dataset.state,mismatch?'error':'matched');
+      assert.equal($('explorer').hidden,mismatch);
+      if(!mismatch)assert.equal($('explorer').href,'https://explorer.solana.com/tx/'+result.signature);
+    });
+  }
   await page('',offline,async({w,$,state,wait})=>{
     assert.equal(state(),'empty');
     async function upload(file){

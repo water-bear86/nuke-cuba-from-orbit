@@ -12,7 +12,8 @@ const Stakes=require('../dist/stakes.js');
 const {entry:ENTRY,prize:PRIZE,house:HOUSE}=Stakes.terms(1_000_000_000);
 const {GENESIS,FEE_ADDRESS,escrow,compile,encode}=require('../dist/transfers.cjs');
 const Duel=require('../dist/duel.js');
-const verify=result=>require('../dist/orbital.js').call('receipt.verify',result.receipt);
+const engine=require('../dist/orbital.js');
+const verify=result=>engine.call('receipt.verify',result.receipt);
 const accounts=new Map(),vm=new LiteSVM(),records=new Map();
 function account(id){
  if(!accounts.has(id)){
@@ -85,8 +86,42 @@ function login(id,as=id){
  return {wallet,time:now,signature:sign(null,msg,key).toString('base64')};
 }
 function swings(round,n){
- const game=new Duel(round.seed,round.round>0);
+ const game=new Duel(round.seed,round.round>0,round.scoring);
  return Array.from({length:game.limit},(_,i)=>{const pitch=game.pitch();return i<n?[Math.round(pitch.duration*1000),'']:null});
+}
+function checkFreeClock(){
+ // At +192 ms, rounding before contact gives a hit the legacy clock would miss.
+ const seed=42,room='a1'.repeat(12);
+ const turn=new Duel(seed,false,3),legacy=new Duel(seed);
+ const shots=[[1642,'bunt'],null,null,[1548,'left'],null,null];
+ for(const shot of shots){
+   const pitch=turn.pitch(),old=legacy.pitch();
+   if(!shot){turn.take();continue}
+   const flight=turn.swing(pitch,...shot);
+   if(pitch.id===3){
+     assert.equal(pitch.duration,1.356);
+     assert.equal(flight.feet,134);
+     assert.equal(legacy.swing(old,...shot),null);
+     assert.equal(turn.swing(pitch,1549,'left'),null);
+   }
+   turn.land(flight);
+ }
+ assert.deepEqual(turn.inputs,shots);
+ assert.equal(turn.feet,158);
+ const free=(current,id,now,body)=>engine.call('league.free',{current,id,uid:room,now,seed,body:{room,mode:'free',...body}});
+ let match=free(null,'a',0,{action:'create',name:'ALICE'});
+ match=free(match,'a',11000,{action:'submit',inputs:turn.inputs,scoring:1});
+ match=free(match,'b',11000,{action:'join',name:'BOB'});
+ match=free(match,'b',22000,{action:'submit',inputs:Array(6).fill(null)});
+ const result=engine.call('league.summary',{room:match,id:'b',now:22000});
+ assert.equal(result.players[0].score.feet,turn.feet);
+ assert.deepEqual(verify(result).bunts[0],{count:1,first:{round:1,pitch:1,feet:24}});
+ assert.deepEqual(engine.call('game.score_v3',result.receipt),{scores:[158,0],winner:0});
+ const {scoring,...unversioned}=result.receipt;
+ assert.equal(scoring,3);
+ assert.throws(()=>verify({receipt:unversioned}));
+ assert.throws(()=>verify({receipt:{...unversioned,scoring:4}}));
+ assert.throws(()=>verify({receipt:{...result.receipt,mode:'sol'}}));
 }
 function signEntry(view,id){
  const tx=getTransactionDecoder().decode(Buffer.from(view.entry,'base64'));
@@ -183,6 +218,7 @@ async function duel(a,b,winner,bid,stake){
  return v;
 }
 (async()=>{
+ checkFreeClock();
  assert.equal(PRIZE,1940000000);assert.equal(HOUSE,60000000);
  assert.equal(HOUSE*100,ENTRY*2*3);
  const closed=handler(store,rpc,()=>now,null);
@@ -232,6 +268,7 @@ async function duel(a,b,winner,bid,stake){
  console.log('PASS Mainnet only, 3% fee, most consecutive wins, third-party succession and no timed reset');
  const host='Ace',guest='Junior';
  const match=await call(host,'create',{mode:'free'}),room=match.id;
+ assert.equal(match.scoring,3);
  await assert.rejects(call(guest,'join',{room}),/Waiting/);
  await assert.rejects(call(host,'submit',{room,inputs:[]}),/too soon/);
  now+=21000;
@@ -240,6 +277,7 @@ async function duel(a,b,winner,bid,stake){
  assert.equal(first.players[0].score.feet,950);
  assert.equal((await call(guest,'status',{room})).seed,undefined);
  const second=await call(guest,'join',{room});
+ assert.equal(second.scoring,3);
  assert.equal(match.seed,second.seed);
  await assert.rejects(call('Third','join',{room}),/took/);
  await assert.rejects(call('Third','submit',{room,inputs:[]}),/spectator/);
@@ -257,6 +295,8 @@ async function duel(a,b,winner,bid,stake){
    ot=b;
  }
  assert.equal(verify(ot).history.length,23);assert.equal(verify(ot).winner,1);
+ assert.equal(ot.receipt.scoring,3);
+ assert.deepEqual(engine.call('game.score_v3',ot.receipt),{scores:[950,1425],winner:1});
  assert.equal(ot.winner,1);assert.equal(ot.players[1].score.feet,1425);
  assert.equal((await board()).king,null);
  console.log('PASS 22 consecutive extra innings, stale submissions, spectators and free play isolation');

@@ -10,6 +10,14 @@ Bottom of the ninth. Fudel trails Tremp 3–0. America is pitching nukes from or
 
 An unofficial, fan-made parody.
 
+## Proof of Game
+
+[Check the 24-foot walk-off](https://www.nukecubafromorbit.com/verify.html?proof=cac315d4ac826c0edcd17a72efa9a29a6c0393b4f2e254ae567def61828fe1b6) · [Finalized Mainnet transaction](https://explorer.solana.com/tx/3McQXPjM4Z9Ys1cH6ZoFykcrq5EdRB6mXxT3LMwFNVbYGsCBhhPR84KyrpearwH7kXKrAuCgTCYQY9PF4pDVrSwc)
+
+The [Lean replay program](escrow/lean/Verifier.lean) scored the exhibition 1,449 to 1,425 on Solana. On new free duels, **Check result** runs the Rust engine locally and compares it with a read-only simulation of the Mainnet program. Only the exhibition has a recorded transaction. Ordinary checks need no signature and spend no SOL. The program checks scoring from recorded inputs. It cannot establish when someone swung or who controlled the client.
+
+Paid matches still settle through the original immutable Rust escrow. Forfeits, games longer than 96 rounds, solo games, practice, legacy matches and uploaded files use local scoring. See [build and verification details](escrow/lean/README.md).
+
 ## How to play
 
 Pick a bat. The first pitch waits for you. Tap, click or press **Space** when the ring turns green. Let wide pitches go.
@@ -113,7 +121,7 @@ A matching result shows that the supplied inputs reproduce the recorded score. I
 
 A separate, disabled-by-default worker uses [Bubblegum V2](https://www.metaplex.com/docs/smart-contracts/bubblegum-v2/mint-cnfts). Each eligible match has one trophy for the winning wallet. A ranked win becomes eligible after the payout finalizes. A free winner can opt in from the winning session by signing a wallet message. Solo games, practice, open offers and refunds do not mint.
 
-The signed mint sets immutable metadata, zero royalties, a unique game card and the 32-byte SHA-256 digest in binary asset data. The digest covers the UTF-8 bytes of `JSON.stringify(receipt)` in the original key order. The linked metadata contains the full receipt, digest and verifier URL. The game archive uses non-expiring private Blob objects served by digest. Its availability depends on the deployment, domain and storage. The on-chain digest is a commitment to the transcript. The chain does not run the replay or verify a Lean proof.
+The signed mint sets immutable metadata, zero royalties, a unique game card and the 32-byte SHA-256 digest in binary asset data. The digest covers the UTF-8 bytes of `JSON.stringify(receipt)` in the original key order. The linked metadata contains the full receipt, digest and verifier URL. The game archive uses non-expiring private Blob objects served by digest. Its availability depends on the deployment, domain and storage. The on-chain digest is a commitment to the transcript. Minting itself does not execute a replay or verify a Lean proof.
 
 For production, use a private V2 tree and a dedicated funded tree creator or delegate. Set server-only `CNFT_TREE` to its public tree address and `CNFT_ISSUER_KEY` to the dedicated signer's 64-byte keypair encoded in base64. Keep the signer separate from the escrow, house, referee and players. Enable ranked minting with `CNFT_ENABLED=1` only after the public origin serves the metadata endpoints. Set `CNFT_FREE_ENABLED=1` separately to sponsor claims on free games. Free rounds can be automated, so limit the funds in the dedicated issuer and keep that option off until the budget is set. Preview deployments ignore both flags.
 

@@ -1,4 +1,18 @@
-# Duel escrow in Lean
+# Replay verification and experimental escrow in Lean
+
+## Mainnet replay program
+
+[Verifier.lean](Verifier.lean) and [Scoring.lean](Scoring.lean) compile to a separate read-only [Mainnet program](https://explorer.solana.com/address/3hWGiDjq4RtDDYADhALWMPoDfad9B1J4s3Hr19w5F1HH). The deployment is upgradeable. Its 7,864-byte binary has SHA-256 `603a97044716ba9d92ee500aca311c18120002d3e147277883a8469054a870ac`. Rebuild with `./escrow/lean/build.sh`, then run `node tests/v3.cjs --verifier-only` and `./tests/check-scoring.sh`. The compiler checks lowering, optimization, ELF, frame layout and spill safety. Its read-bounds proof is incomplete. No independent audit or complete theorem about all executions is claimed.
+
+Use the System Program as the only read-only account. Opcode 6 checks one round. Opcode 7 checks six opening pitches per seat followed by up to 95 one-pitch tiebreaks. Every round must tie except the last. Encode each round as a little-endian u32 pitch seed followed by host then guest shots. Shots are little-endian u16 values of four times the elapsed milliseconds plus 0 for normal, 1 for left, 2 for right or 3 for bunt. Use 0xffff for a take. The program emits one log with marker 7, both totals in feet and two zeros. No instruction can fund or pay an escrow.
+
+The [exhibition record](../../dist/walkoff-transaction.json) was finalized at slot 487758036. Only round inputs are in the transaction. The game archive provides display names, match ID and other metadata. Simulations for other decisive V3 free matches return the slot, program ID, instruction bytes and totals from the pinned build. The server and RPC remain trusted for the response. Anyone can replay the same bytes independently.
+
+## Local escrow candidates
+
+[GameV3.lean](GameV3.lean) adds one wallet-authorized session per seat, a salted seed commitment, referee co-signatures on each turn, integer scoring, overtime commitments, a 300-second response window and an expiry refund. Build with `./escrow/lean/build.sh --candidate` and run `node tests/v3.cjs` in LiteSVM. The additional whole-program spill check is unresolved for this candidate. Its timing service and session signing are not connected to the live game. Do not fund it.
+
+### V2 compatibility build
 
 Experimental local build for LiteSVM. The live game still pins the immutable Rust program. This directory has no deployment or signing step and uses no network funds.
 

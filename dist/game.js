@@ -226,16 +226,20 @@ function swing(){
   if(ranked()){sendSwing(match,stance());return}
   const ms=Math.round(elapsed*1000);
   const time=match?ms/1000:elapsed;
-  const decision=core.swing_window(time,pitch.duration,pitch.window,pitch.warm,pitch.wide);
-  if(decision<0)return;
   const move=stance();
+  // Versioned free matches use the same integer window as the referee,
+  // including a swing on the exact millisecond of either boundary.
+  const v3=game.scoring===3;
+  const flight=v3&&ms<=2000&&game.swing(pitch,ms,move);
+  const decision=v3?Number(!!flight):core.swing_window(time,pitch.duration,pitch.window,pitch.warm,pitch.wide);
+  if(decision<0)return;
   if(!match)game.recordSwing(time,move);
   arm();swung=clock;
   if(!decision){
     missed=true;pitch.missAt=elapsed;sound.swing();
     $('prompt').textContent=pitch.wide?'Chased it!':'Too early!';return;
   }
-  contact(match?game.swing(pitch,ms,move):game.drive(pitch,time-pitch.duration,move),move);
+  contact(flight||(match?game.swing(pitch,ms,move):game.drive(pitch,time-pitch.duration,move)),move);
 }
 function contact(flight,move){
   fly=flight;fly.move=move;fly.before=game.bases;waiting=false;setPhase('contact');
@@ -1026,7 +1030,7 @@ function begin(){
   rack.el.hidden=true;startingPoints=career;earned=0;clearMoves();
   $('shade').hidden=true;$('cover').hidden=true;$('best').hidden=true;field.hidden=false;$('stop').hidden=false;
   main.dataset.view='play';$('prompt').textContent='';$('callout').hidden=true;
-  state='play';game=match?new Duel(match.seed,match.round>0):new Ballgame(selected);
+  state='play';game=match?new Duel(match.seed,match.round>0,match.scoring):new Ballgame(selected);
   if(ranked()){
     game.pitches=match.turn.index;
     const prior=match.players[match.seat].score;
@@ -1076,7 +1080,8 @@ function rules(){
     <p>Tap, click or press <b>Space</b> when the ring turns <b>green</b>. Swing early for left field, late for right. A perfect hit clears the fence.</p>
     <p>Take wide pitches. Four balls earn a walk. Three strikes or a catch costs an out.</p>
     <p>Score <em>four runs</em> before three outs. A tie goes to extras.</p>
-    <p>Toly Cam randomly picks hits, catches and strikeouts to replay. Tap <b>Skip</b> or press <b>Space</b> to get back to the game.</p>`,'Play ball',chooseBat,'Back',home);
+    <p>Toly Cam randomly picks hits, catches and strikeouts to replay. Tap <b>Skip</b> or press <b>Space</b> to get back to the game.</p>
+    <p><a style="color:var(--yellow)" href="/verify.html?proof=cac315d4ac826c0edcd17a72efa9a29a6c0393b4f2e254ae567def61828fe1b6" target="_blank" rel="noopener noreferrer">Proof of Bunt · 24 ft on Solana ↗</a></p>`,'Play ball',chooseBat,'Back',home);
 }
 function finish(){
   if(match){

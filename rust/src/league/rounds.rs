@@ -1,12 +1,29 @@
 use super::*;
 
 pub(super) fn score(seed: &V, inputs: &V, started: u64, now: u64, extra: bool) -> Outcome {
+    score_with_clock(seed, inputs, started, now, extra, false)
+}
+
+fn score_with_clock(
+    seed: &V,
+    inputs: &V,
+    started: u64,
+    now: u64,
+    extra: bool,
+    v3: bool,
+) -> Outcome {
     require(
         now.saturating_sub(started) >= if extra { 1900 } else { 10_500 },
         400,
         "Round ended too soon.",
     )?;
-    game::score(number(seed) as u32, inputs, extra).map_err(|_| "400:Invalid round.".to_owned())
+    let seed = number(seed) as u32;
+    if v3 {
+        game::ranked_v3::score_round(seed, inputs, extra)
+    } else {
+        game::score(seed, inputs, extra)
+    }
+    .map_err(|_| "400:Invalid round.".to_owned())
 }
 
 fn zero() -> V {
@@ -72,7 +89,14 @@ pub(super) fn submit(room: &mut V, i: usize, body: &V, now: u64, seed: &V) -> Ou
         return Ok(());
     }
     let began = number(&p["start"]);
-    let result = score(&room["seed"], &body["inputs"], began, now, current > 0)?;
+    let result = score_with_clock(
+        &room["seed"],
+        &body["inputs"],
+        began,
+        now,
+        current > 0,
+        game::ranked_v3::enabled(room),
+    )?;
     // Only after the scorer accepted the round. Stale or retried submissions
     // have already returned and cannot overwrite an earlier seat's log.
     if let Some(entry) = room["played"].get_mut(current as usize) {
@@ -206,10 +230,12 @@ fn receipt(room: &V) -> Option<V> {
     } else {
         V::Null
     };
-    Some(
-        json!({"v":1,"mode":room["mode"],"id":room["id"],"players":players,
-        "rounds":log,"winner":winner,"forfeit":forfeit}),
-    )
+    let mut record = json!({"v":1,"mode":room["mode"],"id":room["id"],"players":players,
+        "rounds":log,"winner":winner,"forfeit":forfeit});
+    if game::ranked_v3::enabled(room) {
+        record["scoring"] = 3.into();
+    }
+    Some(record)
 }
 
 pub(super) fn summary(room: &V, id: &V, now: u64) -> Outcome {
@@ -219,6 +245,9 @@ pub(super) fn summary(room: &V, id: &V, now: u64) -> Outcome {
         &["id", "mode", "deadline", "winner", "forfeit", "expires"],
     );
     out["seat"] = index.map_or_else(|| V::from(-1), V::from);
+    if game::ranked_v3::enabled(room) {
+        out["scoring"] = 3.into();
+    }
     out["round"] = number(&room["round"]).into();
     out["time"] = now.into();
     let players = array(&room["players"]);
@@ -282,7 +311,7 @@ pub(super) fn free(a: V) -> Outcome {
         }
         "create" => {
             require(body["mode"] == "free", 400, "Choose a challenge type.")?;
-            let mut room = json!({"id":a["uid"],"mode":"free","expires":now+DAY,
+            let mut room = json!({"id":a["uid"],"mode":"free","scoring":3,"expires":now+DAY,
                 "players":[{"id":id,"name":name(&body["name"])?}]});
             start(&mut room, now, seed)?;
             return Ok(room);
@@ -354,6 +383,30 @@ mod tests {
         ],"deposit":"private-transaction"});
         start(&mut room, 0, &json!(111)).unwrap();
         room
+    }
+
+    #[test]
+    fn free_v3_receipts_can_finish_beyond_the_transaction_limit() {
+        let mut room = duel("free");
+        room["scoring"] = json!(3);
+        let seed = json!(42);
+        for round in 0..=96 {
+            let now = 11_000 + 2_000 * round;
+            let count = rules::pitches(round);
+            let mut turn = json!({"round":round, "inputs":vec![V::Null;count]});
+            submit(&mut room, 0, &turn, now, &seed).unwrap();
+            if round == 96 {
+                turn["inputs"][0] = json!([1642, "bunt"]);
+            }
+            submit(&mut room, 1, &turn, now, &seed).unwrap();
+        }
+        let record = receipt(&room).unwrap();
+        assert_eq!(record["rounds"].as_array().unwrap().len(), 97);
+        assert!(game::ranked_v3::score_game(&record).is_err());
+        let result = crate::receipt::verify(&record).unwrap();
+        assert_eq!(result["winner"], 1);
+        assert_eq!(result["score"][1]["feet"], 24);
+        assert_eq!(result["bunts"][1]["first"]["round"], 97);
     }
 
     #[test]
