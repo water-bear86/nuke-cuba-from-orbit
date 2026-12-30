@@ -52,6 +52,7 @@ const rpc=async(method,params)=>{
  if(method==='getBlockTime')return Math.floor(now/1000);
  if(method==='getGenesisHash')return network;
  if(method==='getBlockHeight')return 21;
+ if(method==='getFeeForMessage')return {value:10000};
  if(method==='getMinimumBalanceForRentExemption')return 890880;
  if(method==='getBalance')return {value:Number(vm.getBalance(params[0])||0)};
  if(method==='getLatestBlockhash')return {value:{blockhash:vm.latestBlockhash(),lastValidBlockHeight:180}};
@@ -322,7 +323,7 @@ async function duel(a,b,winner,bid,stake){
  console.log('PASS no early timeout, missing player forfeits and late replies cannot change winner');
  const bank=escrow(rpc,referee,FEE_ADDRESS,program);
  mutable=true;
- await assert.rejects(bank.ready(),/upgradable/);assert.equal((await board()).enabled,false);
+ await assert.rejects(bank.ready(),/upgradable/);assert.equal((await handler(store,rpc,()=>now,referee,FEE_ADDRESS,program)({action:'lobby'},'Ace')).enabled,false);
  mutable=false;
  const gameRoom=book().rooms[delayed.id];
  async function send(r,op,payer,ids){

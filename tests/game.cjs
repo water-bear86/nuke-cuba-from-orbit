@@ -35,6 +35,7 @@ for(const [width,height,reduced=false] of [[1280,720],[390,844],[844,390],[360,7
  win.Ballgame=G;
  win.eval(code('duel.js')+'\nwindow.Duel=Duel;');
  win.eval(code('stakes.js')+'\nwindow.Stakes=Stakes;');
+ win.eval(code('battleboard.js')+'\nwindow.Battleboard=Battleboard;');
  win.eval(code('challenges.js')+'\nwindow.ChallengeLobby=ChallengeLobby;');
  win.eval(code('sound.js')+'\nwindow.ArcadeSound=ArcadeSound;');
  win.eval(code('rack.js')+'\nwindow.BatRack=BatRack;');

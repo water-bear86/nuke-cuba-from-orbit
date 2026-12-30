@@ -1,7 +1,7 @@
 'use strict';
 // The referee co-signs results. Only the immutable match program owns the stakes.
 const {createHash,createPrivateKey,createPublicKey,sign,verify}=require('node:crypto');
-const {address,getProgramDerivedAddress}=require('@solana/addresses');
+const {address,getProgramDerivedAddress,isAddress,isOffCurveAddress}=require('@solana/addresses');
 const {AccountRole}=require('@solana/instructions');
 const {compileTransaction,getTransactionEncoder,getTransactionDecoder}=require('@solana/transactions');
 const {createTransactionMessage,setTransactionMessageFeePayer,setTransactionMessageLifetimeUsingBlockhash,appendTransactionMessageInstructions}=require('@solana/transaction-messages');
@@ -38,8 +38,30 @@ const FEE_ADDRESS='7kr6QQYM4aTQNindD5XwEGYpUS3cv5UyUx22ReYen9Q';
 const BINARY='bae9b05bf1ae5d9cf74e3cec9daa895087ad20410528f83665be2467a5c8682a';
 const LOADER='BPFLoaderUpgradeab1e11111111111111111111111';
 const encode=tx=>Buffer.from(getTransactionEncoder().encode(tx)).toString('base64');
+// Only coalesce simultaneous requests, never reuse an earlier balance or
+// completed identity check for a new financial decision.
+const pendingNetworks=new WeakMap();
+function mainnet(request){
+  if(!pendingNetworks.has(request)){
+    const pending=Promise.resolve().then(()=>request('getGenesisHash',[]))
+      .then(hash=>check(hash===GENESIS,'Mainnet identity check failed.',503))
+      .finally(()=>pendingNetworks.delete(request));
+    pendingNetworks.set(request,pending);
+  }
+  return pendingNetworks.get(request);
+}
+function briefly(load,ms){
+  let task,until=0;
+  return ()=>{
+    if(!task||Date.now()>=until){
+      until=Infinity;
+      task=load().then(value=>{until=Date.now()+ms;return value},err=>{task=null;throw err});
+    }
+    return task;
+  };
+}
 async function verifyProgram(request,program){
-  check(await request('getGenesisHash',[])===GENESIS,'Mainnet identity check failed.',503);
+  await mainnet(request);
   const load=async (key,type)=>{
     const {value}=await request('getAccountInfo',[key,{commitment:'finalized',encoding:'base64'}]);
     const buf=Buffer.from(value?.data?.[0]||'','base64');
@@ -95,6 +117,41 @@ function escrow(request=rpc,key,house,program){
   const referee=bs58.encode(createPublicKey(secret).export({type:'spki',format:'der'}).subarray(-32));
   check(secret.asymmetricKeyType==='ed25519'&&new Set([SYSTEM,house,referee,address(program)]).size===4,'Invalid referee or program.',503);
   const ready=()=>verifyProgram(request,program);
+  const lobbyReady=briefly(ready,60000);
+  const costs=briefly(async()=>{
+    const [block,reserve]=await Promise.all([
+      request('getLatestBlockhash',[{commitment:'finalized'}]),
+      request('getMinimumBalanceForRentExemption',[0,{commitment:'confirmed'}])
+    ]);
+    check(Number.isSafeInteger(reserve)&&reserve>0&&block?.value?.blockhash,'Cannot price this entry. Try again.',503);
+    // Quote the unsigned escrow messages with placeholder seats. Their keys
+    // have no bearing on the fees. Nothing is signed or submitted here.
+    const players=['host','guest'].map(label=>({wallet:bs58.encode(createHash('sha256').update('quote-'+label).digest())}));
+    const sample={id:'0'.repeat(24),players,stake:Stakes.defaultEntry};
+    await prepare(sample,Date.now());
+    const quote=async op=>{
+      const tx=compile(sample,op,players[0].wallet,block.value);
+      const wire=Buffer.from(tx.messageBytes).toString('base64');
+      const fee=(await request('getFeeForMessage',[wire,{commitment:'confirmed'}]))?.value;
+      check(Number.isSafeInteger(fee)&&fee>0,'Cannot price this entry. Try again.',503);
+      return fee;
+    };
+    const [entry,claim]=await Promise.all([quote(0),quote(1)]);
+    return {entry,claim,reserve};
+  },10000);
+  async function checkFunds(wallet,stake,host){
+    check(typeof host==='boolean'&&Stakes.valid(stake),'Invalid entry.');
+    check(typeof wallet==='string'&&isAddress(wallet)&&!isOffCurveAddress(wallet)&&
+      ![SYSTEM,house,referee,program].includes(wallet),'Choose a player wallet.');
+    await mainnet(request);
+    const [account,{entry,claim,reserve}]=await Promise.all([
+      request('getBalance',[wallet,{commitment:'confirmed'}]),costs()
+    ]);
+    const balance=account?.value,fees=claim+(host?entry:0),required=stake+fees+reserve;
+    check(Number.isSafeInteger(balance)&&balance>=0&&Number.isSafeInteger(required),'Cannot verify funds. Try again.',503);
+    check(balance>=required,'Insufficient SOL. Need '+Stakes.format(required)+' SOL including fees and rent reserve. Available '+Stakes.format(balance)+' SOL.',409);
+    return {balance,required,stake,fees,reserve};
+  }
   async function latest(){
     await ready();
     return (await request('getLatestBlockhash',[{commitment:'finalized'}])).value;
@@ -138,7 +195,7 @@ function escrow(request=rpc,key,house,program){
     delete r.offers;
   }
   async function advance(tx){
-    check(await request('getGenesisHash',[])===GENESIS,'Mainnet identity check failed.',503);
+    await mainnet(request);
     const status=async()=>(await request('getSignatureStatuses',[[tx.sig],{searchTransactionHistory:true}])).value[0];
     const state=await status();
     if(state)return state.confirmationStatus==='finalized'?(state.err?'failed':'paid'):'pending';
@@ -149,6 +206,6 @@ function escrow(request=rpc,key,house,program){
     await request('sendTransaction',[tx.wire,{encoding:'base64',preflightCommitment:'confirmed',maxRetries:3}]);
     return 'pending';
   }
-  return {referee,program,house,ready,latest,height,prepare,authorize,advance,offer,claim,entry:r=>encode(deposit(r))};
+  return {referee,program,house,ready,lobbyReady,checkFunds,latest,height,prepare,authorize,advance,offer,claim,entry:r=>encode(deposit(r))};
 }
 module.exports={GENESIS,FEE_ADDRESS,check,prove,escrow,rpc,verifyProgram,derive,encode,compile};

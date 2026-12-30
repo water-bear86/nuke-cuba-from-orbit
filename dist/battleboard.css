@@ -1,0 +1,66 @@
+/* Ballpark scoreboard */
+.battleboard{
+  --gold:#ffe04a;--mint:#77ffdf;
+  font-size:clamp(15px,2.4vw,19px);line-height:1.25;text-align:left;
+  border:3px solid #fdbe47;background:#080632f7;
+  box-shadow:0 0 0 4px #130626,0 8px #08042c,inset 0 -5px #38225c;padding:0 0 .44em;
+}
+.bbTop,.bbGroup h3,.bbWho,.bbMove{display:flex;align-items:center}
+.bbTop{
+  justify-content:space-between;background:#281e60;color:#f7edff;padding:.66em .85em;
+  font-size:.88em;letter-spacing:.04em;border-bottom:2px solid #594397;
+}
+.bbOnline{display:flex;align-items:center;gap:.55em;color:var(--mint)}
+.bbOnline::before{content:"";width:.5em;height:.5em;background:currentColor;box-shadow:0 0 .55em #4ffdc9a6}
+.bbGroup h3{font:inherit;font-size:.89em;gap:.55em;color:var(--gold);margin:.72em .85em .15em;letter-spacing:.09em}
+.bbGroup h3::after{flex:1;content:"";height:4px;background:repeating-linear-gradient(90deg,#574582 0 4px,transparent 4px 8px)}
+.bbGroup h3 span{color:#b5a5ee}
+.bbGroup ul{margin:0;padding:0;list-style:none}
+.bbRow{padding:.43em .65em;display:grid;grid-template-columns:minmax(0,1fr) auto 5.6em;align-items:center;gap:.55em}
+.bbRival{grid-template-columns:minmax(0,1fr) auto}
+.bbRow+.bbRow{border-top:2px dashed #403669}
+.bbWho{gap:.54em;min-width:0;overflow-wrap:anywhere}
+.bbBadge{width:1.75em;flex:none;filter:drop-shadow(0 3px #050323);shape-rendering:crispEdges}
+.bbWho .cap0{color:#ff6249}.bbWho .cap1{color:#66abff}.bbWho .cap2{color:#81e359}.bbWho .cap3{color:#e190ff}.bbWho .cap4{color:#ffbd37}
+.bbKing{background:linear-gradient(90deg,#67402599,transparent);box-shadow:inset 4px 0 var(--gold);color:var(--gold)}
+.bbStake{text-align:right;color:var(--gold);white-space:nowrap;font-size:.96em}
+.bbWho small,.bbStake time{display:block;font-size:.83em;color:#bbf8ff;margin-top:.12em}
+.bbMove{justify-content:flex-end;color:#c4b9ed;white-space:nowrap}
+.bbMove button{
+  width:100%;min-height:44px;border:2px solid #ffead5;
+  color:#fff;text-shadow:1px 2px #941033;
+  background:linear-gradient(#ff6351 0 10%,#fc3a3d 10% 50%,#dc1732 50%);
+  padding:0 .5em 3px;box-shadow:inset 0 -4px #ac0c33,0 3px #040328;
+}
+.bbMove button:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+.bbRival .bbMove button{width:8em}
+.bbInbox h3{color:var(--mint)}
+.bbInbox .bbMove button,.bbMine .bbMove button{
+  background:linear-gradient(#aeffea 0 10%,#73fadd 10% 50%,#50dcce 50%);color:#100940;
+  text-shadow:none;border-color:#cefff5;box-shadow:inset 0 -4px #219eab,0 3px #040328;
+}
+.bbExpired{opacity:.63}
+.bbEmpty{text-align:center;padding:1.55em 1em .75em}
+.bbEmpty div{display:flex;align-items:center;justify-content:center;gap:.8em;margin-bottom:1.1em}
+.bbEmpty div::before,.bbEmpty div::after{
+  content:"";width:23%;height:1.25em;transform:skewX(-23deg);
+  background:linear-gradient(#ffec85 0 20%,transparent 20% 40%,#ff9948 40% 60%,transparent 60% 80%,#f52b49 80%);
+}
+.bbEmpty img{filter:drop-shadow(0 4px #030224);image-rendering:pixelated}
+.bbEmpty b{color:var(--gold);font:clamp(17px,4vw,24px)/1.36 Press,monospace;text-shadow:0 3px #b61341}
+#hillCard .bbEmpty p{max-width:24em;margin:.65em auto;color:#d5faff}
+@media(max-width:520px){
+ .bbRow{grid-template-columns:minmax(0,1fr) auto 5em;gap:.42em;padding:.46em .47em}
+ .bbRival{grid-template-columns:minmax(0,1fr) auto}
+ .bbWho{gap:.37em}.bbBadge{width:1.45em}
+ .bbMove button{font-size:.91em;padding-inline:.27em}
+ .bbStake{font-size:.9em}
+ .bbWho b{font-size:.95em}
+}
+@media(max-width:430px){
+ .bbRow:not(.bbRival){grid-template-columns:minmax(0,1fr) 5em;gap:.2em .48em}
+ .bbRow:not(.bbRival) .bbMove{grid-column:2;grid-row:1/3}
+ .bbRow:not(.bbRival) .bbStake{padding-left:2.02em;text-align:left}
+ .bbRow:not(.bbRival) time{display:inline-block;margin:0 0 0 .7em}
+ .bbTop{font-size:clamp(11px,3.35vw,14px)}
+}

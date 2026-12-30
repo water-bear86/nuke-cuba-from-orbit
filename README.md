@@ -32,6 +32,12 @@ Open [PvP](https://www.nukecubafromorbit.com/?pvp=1). Both players get the same 
 
 In ranked play the server sends one pitch at a time and scores a swing when it arrives. Network latency affects the timing. Once a player finishes an inning, the opponent has five minutes to finish or forfeit. For a free invitation this clock starts when the guest joins. Equal scores go to sudden death for as long as the match is active.
 
+### [Battleboard](https://www.nukecubafromorbit.com/?pvp=board)
+
+Select **Go online** to appear under Rivals with your name and streak. Sign in with your wallet to verify you can cover the minimum stake. No SOL moves at sign-in. Choose **Challenge** to invite one rival, or **Post duel** to open a match to everyone. Private offers appear under Incoming and only the invited player can accept. Offers last five minutes. Select **Go offline** to leave the list. Inactive players disappear after 90 seconds.
+
+The server checks the host’s Mainnet balance before listing an offer and checks both wallets at acceptance and before funding. Each wallet must cover the stake, a potential claim fee and the rent reserve. Hosts also need the entry network fee. A balance check does not lock funds. Both players must sign to fund the escrow.
+
 ### King of the Hill
 
 | Example at 1 SOL each | SOL | Share of both entries |
