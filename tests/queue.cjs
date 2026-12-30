@@ -53,14 +53,19 @@ async function queue(scenario){
     }},
     'solana:signTransaction':{signTransaction:async()=>{approvals++;throw Error('Unexpected deposit prompt')}}
   }};
+  w.Orbital=require('../dist/orbital.js');
   w.TextEncoder=TextEncoder;
   if(scenario==='multi')w.addEventListener('wallet-standard:app-ready',event=>event.detail.register(wallet));
+  if(scenario==='hill')w.addEventListener('wallet-standard:app-ready',event=>{
+    const second={...wallet,name:'Player wallet',accounts:[fee,player]};
+    event.detail.register(wallet,second);
+  });
   w.eval(source);
   if(scenario==='switch')w.dispatchEvent(new w.CustomEvent('wallet-standard:register-wallet',{detail:api=>api.register(wallet)}));
   w.fetch=async(url,{method,body,headers})=>{
     assert.equal(url,'/api/pvp');assert.equal(method,'POST');
     const request=JSON.parse(body);calls.push(request.action);
-    if(request.action==='create')assert.equal(request.match,true);
+    if(request.action==='create')assert.equal(request.match,scenario==='hill'?undefined:true);
     try{return Response.json(await api(request,tag(headers['X-Player'])))}
     catch(e){if(!e.status)throw e;return Response.json({error:e.message},{status:e.status})}
   };
@@ -78,6 +83,11 @@ async function queue(scenario){
     const el=get(selector);assert(!el.disabled,selector+' disabled: '+card.textContent);
     el.click();await pending;
   };
+  const clickAction=async label=>{
+    const button=[...card.querySelectorAll('#actions button')].find(b=>b.textContent===label);
+    assert(button&&!button.disabled,label+' unavailable: '+card.textContent);
+    button.click();await pending;
+  };
   try{
     lobby.open();await pending;
     assert(lobby.info.enabled,card.textContent);
@@ -88,6 +98,21 @@ async function queue(scenario){
       assert.deepEqual(calls,['lobby']);return;
     }
     assert.equal(lobby.info.feeWallet,FEE_ADDRESS);
+    if(scenario==='hill'){
+      await clickAction('King of the Hill');
+      assert(!get('#boardWallet').hidden);
+      assert(get('#boardAccount option').disabled,'Fee account cannot sign');
+      choose('#boardWallet','1');
+      assert.equal(get('#boardAccount').value,player.address,'Auto-select the first eligible player');
+      await clickAction('Host duel');
+      assert.deepEqual(signed,[player.address]);
+      assert.deepEqual(calls,['lobby','presence','create']);
+      assert.equal(approvals,0);
+      const board=await api({action:'lobby'},tag('other'));
+      assert.equal(board.open.length,1,card.textContent);
+      assert.equal(board.open[0].queued,false,'Host duel remains an explicit open listing');
+      return;
+    }
     if(scenario==='multi'){
       assert(!get('#boardAccount').hidden,'Expose the wallet account picker');
       choose('#boardAccount',player.address);
@@ -123,6 +148,6 @@ async function queue(scenario){
   }finally{lobby.hide();w.close()}
 }
 (async()=>{
-  await queue('absent');await queue('multi');await queue('switch');
-  console.log('PASS no wallet, account selection, live account change, fee-wallet exclusion, simulated 0.5 SOL balance and public queue');
+  await queue('absent');await queue('multi');await queue('switch');await queue('hill');
+  console.log('PASS no wallet, account selection, live account change, fee-wallet exclusion, simulated 0.5 SOL balance, public queue and KOTH wallet switching');
 })().catch(e=>{console.error(e);process.exitCode=1});

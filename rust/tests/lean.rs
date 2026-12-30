@@ -1,0 +1,52 @@
+//! The Lean program emits replayable examples. These are correspondence
+//! checks at implementation boundaries, not a proof of the compiler or host.
+use orbital::rules::*;
+
+#[test]
+fn agrees_with_lean() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../proofs/vectors.csv");
+    let vectors = std::fs::read_to_string(path).expect("run proofs/check.sh --write");
+    let mut lines = vectors.lines();
+    assert_eq!(lines.next(), Some("rule,a,b,c,d,expected"));
+    let mut coverage = std::collections::BTreeSet::new();
+    for row in lines {
+        let (rule, rest) = row.split_once(',').unwrap();
+        let [a, b, c, d, expected]: [u64; 5] = rest
+            .split(',')
+            .map(|v| v.parse().unwrap())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let actual = match rule {
+            "valid" => valid(a) as u64,
+            "house" | "prize" => terms(a)[rule].as_u64().unwrap(),
+            "funds" => funds(a, b, c, d).unwrap(),
+            "round" => round(a, b) as u64,
+            "pitches" => pitches(a) as u64,
+            "leader" => leader(a, b, c, d) as u64,
+            "queue" => queue(a, b, c, d) as u64,
+            "exit" => exit(a, b, c, d != 0) as u64,
+            "refund" => refund(a, b, c).unwrap(),
+            "advance" | "walk" => {
+                use serde_json::json;
+                let mut state = orbital::game::dispatch("game.solo", json!({"bat":0})).unwrap();
+                state["bases"] = json!(a);
+                state["balls"] = json!(3);
+                let op = if rule == "walk" {
+                    "game.take"
+                } else {
+                    "game.advance"
+                };
+                let turn =
+                    orbital::game::dispatch(op, json!({"state":state,"outside":true,"bases":b}))
+                        .unwrap();
+                let result = &turn["state"];
+                result["bases"].as_u64().unwrap() + 8 * result["runs"].as_u64().unwrap()
+            }
+            _ => panic!("unknown Lean vector: {row}"),
+        };
+        assert_eq!(actual, expected, "{row}");
+        coverage.insert(rule);
+    }
+    assert_eq!(coverage.len(), 12);
+}

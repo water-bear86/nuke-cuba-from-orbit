@@ -50,7 +50,8 @@ let game,pitch,fly,prevOrigin=.48,pose=0,elapsed=0,swung=-5,missed=false;
 let w,h,u,ground,zx,zy,bx,ux,sy,px,view;
 let sparks=[],shudder=0,bannerEnd=0;
 let strikeLevel=0;
-const impactAt=.15,runAt=.82,jumpAt=.84,splashAt=1.70;
+const {impactAt,jumpAt,splashAt,blastRadius,shockTime,phase:phases,events:E}=Orbital.call('arcade.config');
+const core=Orbital.wasm;
 let lastPlay=[],strikeReel=[],review=null,reviewed=false,skipNextHighlight=false;
 
 const $label=$('callout').firstElementChild, $sub=$('callout').lastElementChild;
@@ -58,7 +59,7 @@ const main=$('game');
 const bats=Ballgame.bats;
 let career=Math.max(best,Number(read('career'))||0);
 let selected=Number(read('bat'))||0;
-if(!bats[selected]||bats[selected].cost>career)selected=0;
+if(Orbital.call('bats.locker',{points:career})[selected]?.locked!==false)selected=0;
 let earned=0,startingPoints=career;
 let match=null;
 const ranked=()=>match?.mode==='sol';
@@ -122,7 +123,8 @@ function bank(){
   if(match)return;
   const added=game.points-earned;
   if(added<=0)return;
-  earned=game.points;career=Math.max(career,Number(read('career'))||0)+added;
+  career=Orbital.call('arcade.career',{points:game.points,earned,career,saved:Number(read('career'))||0});
+  earned=game.points;
   save('career',career);
 }
 
@@ -151,19 +153,11 @@ function plateMarks(){
   g.restore();
 }
 
-const baseCoords=[[.5,.882],[.734,.669],[.5,.544],[.259,.669],[.5,.882]];
 function resize(){
   const d=Math.min(devicePixelRatio||1,2);
   w=innerWidth;h=innerHeight;arena.width=Math.round(w*d);arena.height=Math.round(h*d);g.setTransform(d,0,0,d,0,0);
   g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
-  u=Math.min(h,w*1.23);px=Math.max(1.6,Math.round(u*.004));ground=h*.932;
-  zx=w*.5-u*.13;zy=ground-u*.181;bx=zx+u*.145;ux=bx+u*.234;
-  sy=Math.max(h*.19,Math.min(h*.29,$('hud').getBoundingClientRect().bottom+u*.084+7));
-  // Widen the diamond on phones. Crop just the outer stands, leaving
-  // both foul-line fielders and every playable target visible.
-  const dw=Math.min(h*2.24,Math.max(w,Math.min(w*1.14,h*1.24)));
-  const dh=Math.min(h,dw/1.24);
-  view={x:(w-dw)/2,y:h-dh,w:dw,h:dh};
+  ({u,px,ground,zx,zy,bx,ux,sy,view}=Orbital.call('arcade.view',{w,h,hud:$('hud').getBoundingClientRect().bottom}));
   sparks=[];if(state==='pause')draw();
 }
 window.addEventListener('resize',resize);
@@ -231,15 +225,16 @@ function swing(){
   if(state!=='play'||phase!=='pitch'||missed)return;
   if(ranked()){sendSwing(match,stance());return}
   const ms=Math.round(elapsed*1000);
-  const delta=(match?ms/1000:elapsed)-pitch.duration;
-  if(pitch.warm&&delta<-pitch.window){return}
+  const time=match?ms/1000:elapsed;
+  const decision=core.swing_window(time,pitch.duration,pitch.window,pitch.warm,pitch.wide);
+  if(decision<0)return;
   arm();swung=clock;
-  if(pitch.wide||Math.abs(delta)>pitch.window){
+  if(!decision){
     missed=true;pitch.missAt=elapsed;sound.swing();
     $('prompt').textContent=pitch.wide?'Chased it!':'Too early!';return;
   }
   const move=stance();
-  contact(match?game.swing(pitch,ms,move):game.drive(pitch,delta,move),move);
+  contact(match?game.swing(pitch,ms,move):game.drive(pitch,time-pitch.duration,move),move);
 }
 function contact(flight,move){
   fly=flight;fly.move=move;fly.before=game.bases;waiting=false;setPhase('contact');
@@ -296,7 +291,7 @@ function nextPlay(){
 function pickReplay(){
   if(skipNextHighlight){skipNextHighlight=false;return false}
   const roll=crypto.getRandomValues(new Uint32Array(1))[0];
-  skipNextHighlight=roll<.35*0x100000000;
+  skipNextHighlight=!!core.replay_roll(roll);
   return skipNextHighlight;
 }
 function highlight(){
@@ -310,49 +305,38 @@ function advance(dt){
   if(clock>bannerEnd)$('callout').hidden=true;
   for(const s of sparks){s.life-=dt;s.x+=s.dx*dt;s.y+=s.dy*dt;s.dy+=u*.85*dt}
   sparks=sparks.filter(s=>s.life>0);
-  if(phase==='ready'){
-    if(ranked()){
-      if(match.livePitch&&serverElapsed()>=0)launch();
-    }else if(clock>=bannerEnd&&age>.54)launch();
-  }else if(phase==='pitch'){
-    elapsed=ranked()?serverElapsed():elapsed+dt;
-    if(pitch.warm&&elapsed>=pitch.duration){
-      elapsed=pitch.duration;
-      if(!waiting){
-        waiting=true;banner('SWING!',touch?'Tap anywhere':'Click or press space',1e7,'#75ffb0');
-        $('prompt').textContent='First pitch waits for you';
-      }
+  if(phase==='pitch')elapsed=ranked()?serverElapsed():elapsed+dt;
+  const canLaunch=phase==='ready'&&(ranked()?match.livePitch&&serverElapsed()>=0:clock>=bannerEnd&&age>.54);
+  const flags=(canLaunch?1:0)|(pitch.warm?2:0)|(strikeLevel===3?4:0)|
+    (fly?.returned?8:0)|(game.won&&selected===5&&fly?.home?16:0);
+  const events=core.frame_events(phases[phase]??-1,previous,age,elapsed,pitch.duration,pitch.window,fly?.hang||0,flags);
+  if(events&E.launch)launch();
+  if(events&E.wait){
+    elapsed=pitch.duration;
+    if(!waiting){
+      waiting=true;banner('SWING!',touch?'Tap anywhere':'Click or press space',1e7,'#75ffb0');
+      $('prompt').textContent='First pitch waits for you';
     }
-    if(elapsed>pitch.duration+pitch.window){if(ranked())sendSwing(match,null);else callAtPlate()}
-  }else if(phase==='contact'&&age>.255){setPhase('fly');sparks=[]}
-  else if(phase==='fly'&&age>=fly.hang)land();
-  else if(phase==='strike'){
-    if(previous<impactAt&&age>=impactAt)strikeImpact();
-    if(strikeLevel===3&&age>=runAt){
-      setPhase('escape');sparks=[];
-    }else if(age>1.32)nextPlay();
-  }else if(phase==='escape'){
-    if(age<jumpAt&&Math.floor(age*10)!==Math.floor(previous*10))sound.step();
-    if(previous<jumpAt&&age>=jumpAt){sound.jump(splashAt-jumpAt)}
-    if(previous<splashAt&&age>=splashAt){
-      sound.splash();
-      banner('OUT TO SEA!',game.outs+' '+(game.outs===1?'out':'outs'),1.01,'#83f9ff');
-    }
-    if(age>splashAt+1.14)highlight();
   }
-  else if(phase==='orbit'){
-    if(age>=1.15&&!fly.returned){
-      fly.returned=true;shudder=.24;sound.blast(1.4);
-      spark(w*.5,h*.35,75,['#ffec69','#ff7127','#f4fcff','#8ae4ff']);
-      banner('RETURN TO SENDER','Toly calls it safe.',1.62);
-    }
-    if(age>=2.91)highlight();
-  }else if((phase==='result'&&age>1.53)||(phase==='verdict'&&age>1.26)){
-    if(phase==='result'&&game.won&&selected===5&&fly.home){
-      setPhase('orbit');sound.rocket();
-    }else if(phase==='result')highlight();
-    else nextPlay();
+  if(events&E.miss){if(ranked())sendSwing(match,null);else callAtPlate()}
+  if(events&E.fly){setPhase('fly');sparks=[]}
+  if(events&E.land)land();
+  if(events&E.hit)strikeImpact();
+  if(events&E.escape){setPhase('escape');sparks=[]}
+  if(events&E.step)sound.step();
+  if(events&E.leap)sound.jump(splashAt-jumpAt);
+  if(events&E.wet){
+    sound.splash();
+    banner('OUT TO SEA!',game.outs+' '+(game.outs===1?'out':'outs'),1.01,'#83f9ff');
   }
+  if(events&E.returned){
+    fly.returned=true;shudder=.24;sound.blast(1.4);
+    spark(w*.5,h*.35,75,['#ffec69','#ff7127','#f4fcff','#8ae4ff']);
+    banner('RETURN TO SENDER','Toly calls it safe.',1.62);
+  }
+  if(events&E.orbit){setPhase('orbit');sound.rocket()}
+  if(events&E.highlight)highlight();
+  if(events&E.next)nextPlay();
 }
 function imageAt(tex,x,y,width,height,crop){
   if(crop)g.drawImage(tex,...crop,Math.round(x),Math.round(y),Math.round(width),Math.round(height));
@@ -368,6 +352,16 @@ function actor(tex,frame,columns,rows,x,y,height,anchor=.5,flip=false){
   imageAt(tex,-anchor*dw,-height,dw,height,[Math.round(frame%columns*cw),Math.round(Math.floor(frame/columns)*ch),Math.floor(cw),Math.floor(ch)]);
   g.restore();
 }
+function scorchSprite(ctx,c,level,running){
+  const frame=ctx.getImageData(0,0,c.width,c.height);
+  const ptr=core.pixels(c.width,c.height);
+  if(!ptr)return;
+  const bytes=new Uint8Array(core.memory.buffer,ptr,frame.data.length);
+  bytes.set(frame.data);
+  core.scorch(level,running);
+  frame.data.set(bytes);
+  ctx.putImageData(frame,0,0);
+}
 // Generate each scorch level once, including the swing and running frames.
 function smokyFudel(level,running=false){
   const source=running?art.runners:art.fudel;
@@ -378,20 +372,8 @@ function smokyFudel(level,running=false){
   c.width=source.width;c.height=source.height;
   const ctx=c.getContext('2d');
   ctx.drawImage(source,0,0);
-  const frame=ctx.getImageData(0,0,c.width,c.height),p=frame.data;
   const sw=c.width/(running?4:2),sh=c.height/(running?1:2);
-  const base=[0,.17,.59,.89][level];
-  for(let i=0;i<p.length;i+=4){
-    if(!p[i+3])continue;
-    const x=(i/4%sw)/sw,y=(Math.floor(i/4/c.width)%sh)/sh;
-    const tile=(Math.floor(x*35)*13+Math.floor(y*36)*7)%17;
-    const blotch=Math.sin(x*21+y*14)+Math.cos(y*34-x*7)+tile*.055;
-    const amount=Math.min(.97,base+(blotch>1.38?.51:blotch>.9?.22:0));
-    const ash=(p[i]*.45+p[i+1]*.45+p[i+2]*.1)*.18+(tile<3?0:9);
-    if(y<.36&&p[i]>212&&p[i+1]>206&&p[i+2]>205)continue;
-    p[i]=mix(p[i],ash,amount);p[i+1]=mix(p[i+1],ash*.9,amount);p[i+2]=mix(p[i+2],ash*1.15,amount);
-  }
-  ctx.putImageData(frame,0,0);
+  scorchSprite(ctx,c,level,running);
   if(level>=2){
     const eyes=running?[[60,63,110],[59,62,110],[57,63,108],[58,63,110]]:
       [[145,93,222],[122,93,196],[188,93,264],[108,93,184]];
@@ -488,18 +470,7 @@ function target(){
   g.restore();
 }
 function down(t){
-  // The last part of a pitch eases through the strike zone so that the
-  // contact window stays the same duration across phone and desktop views.
-  const end=Math.max(.073*w,zx-(pitch.wide?.179*u:0));
-  const x=pitch.origin*w,y=sy+u*.071,margin=pitch.window/pitch.duration;
-  const stop=1-margin;
-  const dx=clamp((end-x)*.2,-u*.022,u*.022);
-  if(t>=stop){
-    const d=(t-1)/margin;
-    return {x:end+dx*d,y:zy+d*.058*u};
-  }
-  const k=t/stop;
-  return {x:mix(x,end-dx,k)+Math.sin(Math.PI*k)*pitch.curve*w,y:mix(y,zy-.058*u,k*(.8+.2*k))};
+  return Orbital.call('field.down',{t,w,u,zx,zy,sy,pitch});
 }
 function bomb(x,y,r,angle,tail=true){
   g.save();g.translate(x,y);g.rotate(angle);
@@ -640,68 +611,34 @@ function splash(x,y,t){
   g.restore();
 }
 function escapeToBay(){
-  const run=clamp(age/jumpAt,0,1),jump=clamp((age-jumpAt)/(splashAt-jumpAt),0,1);
-  const wet=age-splashAt;
-  const zoom=reduce?1:ease(clamp((age-.18)/1.33,0,1));
-  const wall=h*mix(730/941,.817,zoom),waterline=h*.684;
-  bay(Math.min(w*.215,w-ux-u*.1)*zoom,zoom,wall);
-  const size=u*mix(.346,.228,run);
-  const x=bx-w*(.13*run+.068*jump);
-  const step=reduce?0:Math.abs(Math.sin(run*Math.PI*7));
-  const feet=mix(ground,wall+h*.092,run);
-  if(run<1){
-    shadow(x,feet,size*.3,size*.046);
-    if(!reduce)for(let i=0;i<4;i++){
-      const k=(run*5+i*.25)%1;
-      shadow(x+size*(.2+k*.46),feet-k*size*.13,size*.065*(1-k),size*.037*(1-k),'#ffd7a6ab');
-    }
-  }
-  const peak=reduce?Math.max(.19*u,.14*h):.335*u;
-  const cy=mix(feet-size*.5,waterline-size*(reduce?.5:.39),jump)-peak*4*jump*(1-jump)
-    -size*.063*step+u*clamp(wet/.17,0,1)*.32;
-  if(wet<.17){
-    const frame=jump>0?(jump<.27?0:3):Math.floor(run*14)%4;
+  const frame=Orbital.call('field.escape',{w,h,u,ground,bx,ux,age,reduce});
+  bay(...frame.camera);
+  for(const args of frame.shadows)shadow(...args);
+  if(frame.dive||frame.swim){
     g.save();
-    if(wet>=0){g.beginPath();g.rect(0,0,w,waterline);g.clip()}
-    g.translate(x,cy);
-    if(!reduce)g.rotate(-1.83*ease(clamp((jump-.21)/.77,0,1)));
-    actor(smokyFudel(3,true),frame,4,1,0,size*.5,size,.5);
-    smolder(-size*.086,-size*.47,size,3);
-    g.restore();
-  }else if(wet>.44){
-    // He surfaces freshly rinsed, cigar and all.
-    const rise=ease(clamp((wet-.44)/.21,0,1));
-    const bob=reduce?0:Math.sin(wet*14)*u*.008;
-    g.save();g.beginPath();g.rect(0,0,w,waterline);g.clip();
-    actor(art.runners,1,4,1,x,waterline+size*(1-.42*rise)+bob,size,.41);
+    if(frame.splash){g.beginPath();g.rect(0,0,w,frame.waterline);g.clip()}
+    if(frame.dive){
+      g.translate(...frame.dive.position);
+      if(frame.dive.angle)g.rotate(frame.dive.angle);
+      actor(smokyFudel(3,true),...frame.dive.actor);
+      smolder(...frame.dive.smoke);
+    }else actor(art.runners,...frame.swim);
     g.restore();
   }
-  if(wet>=0)splash(x,waterline,wet);
+  if(frame.splash)splash(...frame.splash);
 }
 function mapPoint(x,y){return [view.x+view.w*x,view.y+view.h*y]}
 function runners(t){
-  // Runners tag up until the impending catch is resolved.
-  const progress=fly.caught?Math.sin(Math.PI*t)*.21:Math.min(fly.bases,t*fly.bases);
-  const paths=[];
-  for(let i=0;i<4;i++){
-    if(i>0&&!(fly.before&(1<<(i-1))))continue;
-    if(fly.caught&&i===0&&phase==='result')continue;
-    const k=i+progress;
-    if(k>=4)continue;
-    const j=Math.floor(k),f=k-j;
-    const a=baseCoords[j],b=baseCoords[j+1];
-    const [x,y]=mapPoint(mix(a[0],b[0],f),mix(a[1],b[1],f));
+  const {paths,stopped}=Orbital.call('arcade.runners',{t,before:fly.before,bases:fly.bases,caught:fly.caught,result:phase==='result'});
+  for(const [sx,sy,flip] of paths){
+    const [x,y]=mapPoint(sx,sy);
     const size=Math.min(view.h*.13,w*.144)*(.7+y/h*.34);
-    paths.push({x,y,size,flip:j<2});
-  }
-  for(const p of paths){
-    const bob=reduce?0:Math.abs(Math.sin(clock*14))*p.size*.05;
-    shadow(p.x,p.y,p.size*.31,p.size*.054);
-    actor(art.runners,reduce||progress===fly.bases?1:Math.floor(clock*12)%4,4,1,p.x,p.y-bob,p.size,.508,p.flip);
+    const bob=reduce?0:Math.abs(Math.sin(clock*14))*size*.05;
+    shadow(x,y,size*.31,size*.054);
+    actor(art.runners,reduce||stopped?1:Math.floor(clock*12)%4,4,1,x,y-bob,size,.508,flip);
   }
 }
 // Use the same field-space distance as the catch calculation, even on tall phones.
-const blastRadius=.19,shockTime=.32;
 function blastGround(x,y,size){
   const r=size*.075;
   shadow(x,y,r*1.23,r*.4,'#431731a6');
@@ -755,16 +692,7 @@ function singedSprite(){
   c.width=Math.floor(src.width/2);c.height=Math.floor(src.height/2);
   const ctx=c.getContext('2d');
   ctx.drawImage(src,0,0);
-  const frame=ctx.getImageData(0,0,c.width,c.height),p=frame.data;
-  for(let i=0;i<p.length;i+=4){
-    if(!p[i+3])continue;
-    const x=i/4%c.width,y=Math.floor(i/4/c.width);
-    const fleck=(Math.floor(x/13)*13+Math.floor(y/13)*7)%17;
-    const ash=(p[i]*.4+p[i+1]*.6)*(fleck<3?.16:.31);
-    p[i]=ash+(y<85?p[i]*.39:0);p[i+1]=ash*.9;p[i+2]=ash*1.05+p[i+2]*.08;
-    if(y>172&&p[i]<35){p[i]+=8;p[i+1]+=7;p[i+2]+=13}
-  }
-  ctx.putImageData(frame,0,0);
+  scorchSprite(ctx,c,0,false);
   for(const [x,y,r] of [[109,100,18],[198,108,24]]){
     for(const [dx,dy,rad,color] of [[0,0,r+5,'#100d19'],[0,0,r,'#fffce6'],[-4,5,r*.44,'#100d19']]){
       ctx.fillStyle=color;ctx.beginPath();ctx.arc(x+dx,y+dy,rad,0,TAU);ctx.fill();
@@ -796,70 +724,28 @@ function scorchedFielder(x,y,height,flip,delay){
   g.restore();
 }
 function outfield(){
-  const flight=phase==='fly',t=flight?clamp(age/fly.hang,0,1):1;
-  const v=view;
+  const frame=Orbital.call('field.outfield',{view,fly,w,h,u,age,clock,flight:phase==='fly',reduce});
   g.fillStyle='#07043b';g.fillRect(0,0,w,h);
-  nightSky(v.y,'#00005b');
-  imageAt(art.diamond,v.x,v.y,v.w,v.h);
-  const [tx,ty]=mapPoint(fly.toX,fly.toY);
-  const chase=clamp((t*fly.hang-.23)/(fly.hang-.23),0,1);
-  const sizeMax=Math.min(v.h,w*.89);
-  if(fly.blast){
-    blastGround(tx,ty,sizeMax);
-    if(age>shockTime)fireball(tx,ty,sizeMax,age);
-  }
-  let glove;
-  for(let i=0;i<fly.fielders.length;i++){
-    const [startX,startY]=fly.fielders[i],primary=i===fly.closest;
-    const progress=primary?chase*Math.min(1,fly.reach/Math.max(.001,fly.gap)):chase*.09;
-    const x=mix(startX,fly.toX,progress),y=Math.max(.331,mix(startY,fly.toY,progress));
-    let [fx,fy]=mapPoint(x,y);
-    const flip=startX<fly.toX;
-    const height=sizeMax*(.099+y*.084);
-    if(fly.blast){
-      const distance=Math.hypot((x-fly.toX)*1.35,y-fly.toY);
-      if(distance<=blastRadius){
-        const delay=reduce?0:shockTime*(1-Math.cbrt(1-distance/blastRadius));
-        if(age>=delay){
-          scorchedFielder(fx,fy,height,flip,delay);
-          continue;
-        }
-      }
+  nightSky(view.y,'#00005b');
+  imageAt(art.diamond,view.x,view.y,view.w,view.h);
+  if(frame.ground)blastGround(...frame.ground);
+  if(frame.behind)fireball(...frame.behind);
+  for(const f of frame.actors){
+    if(f.scorched)scorchedFielder(...f.scorched);
+    else{
+      shadow(...f.shadow);
+      actor(art.tremp,...f.actor);
     }
-    const snag=primary&&fly.caught&&t>.83;
-    const running=chase>0&&flight&&!reduce&&(primary||i<3);
-    const step=snag?3:running?1+(Math.floor(clock*10+i)%2):0;
-    const jump=snag&&flight?height*.15*Math.sin(Math.PI*(t-.83)/.17):0;
-    if(snag)fx+=(flip?-1:1)*height*.45*clamp((t-.83)/.17,0,1);
-    shadow(fx,fy,height*.31,height*.051);
-    actor(art.tremp,step,2,2,fx,fy-jump,height,[.58,.535,.48,.575][step],flip);
-    if(snag)glove={x:fx+(flip?1:-1)*height*.45,y:fy-jump-height*.85};
   }
-  runners(flight?t*.59:.59+Math.min(1,age/.86)*.41);
-  if(flight){
-    const radius=sizeMax*.032;
-    if(!fly.home){
-      shadow(tx,ty,radius,radius*.37,'#fff9d877');
-      g.strokeStyle='#fff8d9';g.lineWidth=2;g.beginPath();g.ellipse(tx,ty,radius,radius*.37,0,0,TAU);g.stroke();
-    }
-    const [hx,hy]=mapPoint(.5,.882);
-    const s=1-(1-t)**1.18;
-    let x=mix(hx,tx,s),y=mix(hy,ty,s);
-    const lift=v.h*(fly.bunt?(fly.caught?.117:.044):fly.home?.28:.305)
-      +(fly.bunt?0:v.y*(fly.home?.52:.34));
-    const shadowY=y;
-    y-=lift*4*t*(1-t);
-    if(glove){
-      const k=ease(clamp((t-.83)/.17,0,1));x=mix(x,glove.x,k);y=mix(y,glove.y,k);
-    }
-    if(shadowY>v.y+v.h*.31)shadow(x,shadowY,sizeMax*.02,sizeMax*.007);
-    bomb(x,y,mix(fly.bunt?.066:.118,.049,t)*sizeMax,(Math.PI+fly.dir*.38)+t*TAU,!reduce&&!fly.bunt);
-  }else{
-    if(fly.caught&&glove)bomb(glove.x,glove.y,sizeMax*.043,.23,false);
-    if(fly.blast&&age<=shockTime)fireball(tx,ty,sizeMax,age);
-    const umpSize=Math.min(u*.225,w*.24);
-    umpire(w*.83,Math.min(h*.96,v.y+v.h*.96),umpSize,pose);
+  runners(frame.runners);
+  if(frame.target){
+    shadow(...frame.target,'#fff9d877');
+    g.strokeStyle='#fff8d9';g.lineWidth=2;g.beginPath();g.ellipse(...frame.target,0,0,TAU);g.stroke();
   }
+  if(frame.shadow)shadow(...frame.shadow);
+  if(frame.bomb)bomb(...frame.bomb);
+  if(frame.front)fireball(...frame.front);
+  if(frame.ump)umpire(...frame.ump,pose);
 }
 function orbit(){
   const x=w/2,y=h*.35,t=age-1.15,scale=Math.min(h,w*1.4);
@@ -1019,28 +905,7 @@ function drawStinger(t){
 }
 
 function replayScenes(quick){
-  const scenes=[{phase:'stinger',clip:lastPlay[0],offset:0,seconds:reduce?.55:.82,speed:1}];
-  for(const clip of lastPlay){
-    const add=(phase,end,speed=1,offset=0)=>scenes.push({phase,clip,offset,seconds:(end-offset)/speed,speed});
-    if(!quick)add('pitch',clip.duration,1.32);
-    if(clip.fly){
-      // Start the broadcast cut just before contact. Linger on the swing,
-      // accelerate the chase, then hold on the call.
-      if(quick)add('pitch',clip.duration,1,Math.max(0,clip.duration-.23));
-      add('contact',.255,quick?.68:.55);
-      add('fly',clip.fly.hang,quick?1.62:.78);
-      add('result',quick?.65:1.15);
-      if(clip.orbital)add('orbit',quick?2.29:2.8,quick?1.52:1);
-      else add('ump',quick?.91:1.52);
-    }else if(clip.strike){
-      add('strike',quick?.67:.82,quick?1.18:.8);
-      if(clip.strike===3){
-        add('ump',quick?.91:1.52);
-        add('escape',splashAt+(quick?.74:1.1),quick?1.29:1,quick?jumpAt-.17:0);
-      }
-    }else add('verdict',1.1);
-  }
-  return scenes;
+  return Orbital.call('arcade.timeline',{quick,reduce,clips:lastPlay}).map(scene=>({...scene,clip:lastPlay[scene.clip]}));
 }
 function reviewSound(scene,from,to){
   const {phase,clip,speed}=scene;
@@ -1170,7 +1035,7 @@ function begin(){
   sound.scene('live');stamp=performance.now();frame(stamp);
 }
 async function start(index){
-  if(state!=='locker'||!bats[index]||bats[index].cost>career)return;
+  if(state!=='locker'||rack.bats[index]?.locked!==false)return;
   selected=index;save('bat',selected);arm();state='loading';rack.equip.setAttribute('aria-busy','true');
   const ok=await ready;rack.equip.removeAttribute('aria-busy');
   if(state!=='loading')return;
@@ -1181,7 +1046,7 @@ async function start(index){
 }
 function home(){
   pvp.hide();match=null;selected=Number(read('bat'))||0;
-  if(!bats[selected]||bats[selected].cost>career)selected=0;
+  if(Orbital.call('bats.locker',{points:career})[selected]?.locked!==false)selected=0;
   sound.scene('quiet');
   rack.el.hidden=true;clearMoves();
   state='home';cancelAnimationFrame(raf);main.dataset.view='home';$('shade').hidden=field.hidden=$('stop').hidden=true;

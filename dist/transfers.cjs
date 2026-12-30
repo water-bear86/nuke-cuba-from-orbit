@@ -8,6 +8,7 @@ const {createTransactionMessage,setTransactionMessageFeePayer,setTransactionMess
 const bs58=require('bs58').default;
 
 const Stakes=require('./stakes.js');
+const Orbital=require('./orbital.js');
 const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const SYSTEM='11111111111111111111111111111111';
 function check(ok,message,status=400){if(!ok)throw Object.assign(new Error(message),{status})}
@@ -84,13 +85,8 @@ async function verifyProgram(request,program){
     createHash('sha256').update(data.subarray(45,end)).digest('hex')===BINARY,
     'Escrow is upgradable or does not match the reviewed build.',503);
 }
-function identity(room){
-  const id=Buffer.alloc(28);
-  check(/^[a-f0-9]{24}$/.test(room.id)&&Number.isSafeInteger(room.refundAt),'Invalid match.');
-  id.write(room.id,0,'hex');id.writeBigInt64LE(BigInt(Math.floor(room.refundAt/1000)),12);
-  check(Stakes.valid(room.stake),'Invalid entry.');
-  id.writeBigUInt64LE(BigInt(room.stake),20);
-  return id;
+function identity({id,refundAt,stake}){
+  return Buffer.from(Orbital.call('rules.identity',{id,refundAt,stake}));
 }
 async function derive(room){
   const seeds=[Buffer.from('duel'),identity(room),...room.players.map(p=>bs58.decode(p.wallet)),bs58.decode(room.referee)];
@@ -153,10 +149,7 @@ function escrow(request=rpc,key,house,program){
     const [account,{entry,claim,reserve}]=await Promise.all([
       request('getBalance',[wallet,{commitment:'confirmed'}]),costs()
     ]);
-    const balance=account?.value,fees=claim+(host?entry:0),required=stake+fees+reserve;
-    check(Number.isSafeInteger(balance)&&balance>=0&&Number.isSafeInteger(required),'Cannot verify funds. Try again.',503);
-    check(balance>=required,'Insufficient SOL. Need '+Stakes.format(required)+' SOL including fees and rent reserve. Available '+Stakes.format(balance)+' SOL.',409);
-    return {balance,required,stake,fees,reserve};
+    return Orbital.call('rules.funds',{stake,balance:account?.value,reserve,claim,entry:host?entry:0});
   }
   async function latest(){
     await ready();
@@ -176,11 +169,8 @@ function escrow(request=rpc,key,house,program){
       f.wire=encode({...tx,signatures});f.sig=f.sigs[0];
     }
   }
-  function result(r,i,now){
-    check(r.deposit&&!r.paid&&!r.refunded&&!r.payout,'No open settlement.',409);
-    if(now>=r.refundAt)return 3;
-    check(r.phase==='final'&&r.winner===i,'Only the winner can claim.',403);
-    return i+1;
+  function result({deposit,paid,refunded,payout,refundAt,phase,winner},seat,now){
+    return Orbital.call('rules.settlement',{deposit,paid,refunded,payout,refundAt,phase,winner,seat,now});
   }
   async function offer(r,i,now){
     const op=result(r,i,now),hash=await latest();

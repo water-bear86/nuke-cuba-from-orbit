@@ -32,6 +32,7 @@ for(const [width,height,reduced=false] of [[1280,720],[390,844],[844,390],[360,7
  let nextFrame;
  win.requestAnimationFrame=fn=>{nextFrame=fn;return 1};win.cancelAnimationFrame=()=>{nextFrame=null};
  $('hud').getBoundingClientRect=()=>({bottom:width===390?67:76});
+ win.Orbital=require('../dist/orbital.js');
  win.Ballgame=G;
  win.eval(code('duel.js')+'\nwindow.Duel=Duel;');
  win.eval(code('stakes.js')+'\nwindow.Stakes=Stakes;');

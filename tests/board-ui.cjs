@@ -3,6 +3,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{JSDOM}=require
 const {hillView,empty}=require('../dist/crown.cjs');
 const read=f=>fs.readFileSync(__dirname+'/../dist/'+f,'utf8');
 const {window:w}=new JSDOM(read('index.html'),{url:'https://example.org/',runScripts:'outside-only'});
+w.Orbital=require('../dist/orbital.js');
 w.TextEncoder=TextEncoder;
 w.eval(['stakes.js','battleboard.js','challenges.js'].map(read).join('\n')+'\nwindow.Lobby=ChallengeLobby;');
 const el=w.document.getElementById('hillCard'),now=Date.now();

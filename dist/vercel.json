@@ -1,4 +1,4 @@
 {
   "crons": [{"path": "/api/pvp", "schedule": "* * * * *"}],
-  "functions": {"api/pvp.js": {"maxDuration": 60}}
+  "functions": {"api/pvp.js": {"maxDuration": 60, "includeFiles": "orbital.wasm"}}
 }

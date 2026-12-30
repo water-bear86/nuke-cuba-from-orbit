@@ -11,6 +11,7 @@ async function match(host,rejectFirst=false){
   const {window:w}=new JSDOM(read('index.html'),{
     url:'https://example.org/?pvp=board',runScripts:'outside-only',pretendToBeVisual:true
   });
+  w.Orbital=require('../dist/orbital.js');
   w.TextEncoder=TextEncoder;
   w.eval(source);
   const now=Date.now(),card=w.document.getElementById('hillCard'),seat=host?0:1;

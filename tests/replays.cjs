@@ -12,6 +12,7 @@ for(const [w,h,reduced] of [[960,540,false],[390,844,true]]){
   const canvas=createCanvas(w,h);
   window.HTMLCanvasElement.prototype.getContext=()=>canvas.getContext('2d');
   window.matchMedia=query=>({matches:reduced&&query.includes('reduced-motion')});
+  window.Orbital=require('../dist/orbital.js');
   window.Ballgame=require('../dist/ballgame.js');
   window.ChallengeLobby=class {};
   window.BatRack=class {};

@@ -72,6 +72,25 @@ node escrow/refund.cjs ESCROW_ADDRESS YOUR_PLAYER_ADDRESS
 
 This builds an unsigned Mainnet transaction from the escrow account itself. Verify the two original recipients, then sign and send the base64 transaction with a compatible wallet before its blockhash expires. The command takes public addresses only. Re-run it for a fresh blockhash. The program allows anyone to trigger this refund after expiry.
 
+## Rust and Lean
+
+The browser and the Vercel referee load the same [Rust engine](rust/src/lib.rs) from [orbital.wasm](dist/orbital.wasm). Rust handles pitches, scoring, bat stats, field movement, replay timing, audio synthesis, queue selection, the crown, match transitions and stake calculations. The [Solana escrow program](escrow/) is a separate Rust build with its existing account format.
+
+JavaScript connects the engine to Canvas, Web Audio, inputs, wallet prompts, HTTP, private Blob storage and the Solana SDK. The server independently computes ranked results. Player keys stay in the wallet.
+
+[Lean 4](proofs/README.md) checks the rule model and generates examples for the Rust tests. These examples compare the two implementations on selected inputs. The proofs do not cover the compiler, deployed program, wallet or network.
+
+The repository includes the compiled engine. To change it, use stable Rust with the WebAssembly target and the [pinned Lean version](proofs/lean-toolchain). Run these from the repository root.
+
+```sh
+rustup target add wasm32-unknown-unknown
+./proofs/check.sh
+cargo test --locked --manifest-path rust/Cargo.toml
+./rust/build.sh
+```
+
+Commit the updated Wasm file alongside changes to the engine. Vercel serves the file directly and bundles it with the referee function.
+
 ## Run locally
 
 Solo mode runs from [dist/](dist/) on a static web server. With Python 3, run this from the repository root.
@@ -90,7 +109,7 @@ Set a random server-only `CRON_SECRET` for production. The every-minute Vercel c
 
 ## Tests
 
-The optional test suite uses Node.js, npm and Solana platform-tools v1.54. Set SBF_TOOLS to the platform-tools directory if installed outside the default Solana cache. It simulates gameplay at desktop and phone sizes, including reduced motion, scoring, catches, bat unlocks and replay. The PvP tests use LiteSVM to exercise signed transactions, balance changes, repeat submissions, offline settlement and overtime without network funds.
+The integration suite uses Node.js, npm and Solana platform-tools v1.54. Set SBF_TOOLS to the platform-tools directory if installed outside the default Solana cache. It simulates gameplay at desktop and phone sizes, including reduced motion, scoring, catches, bat unlocks and replay. The PvP tests use LiteSVM to exercise signed transactions, balance changes, repeat submissions, offline settlement and overtime without network funds.
 
 ```sh
 npm --prefix dist ci

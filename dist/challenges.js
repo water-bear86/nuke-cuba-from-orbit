@@ -95,18 +95,6 @@ class ChallengeLobby {
       if(label)label.textContent=this.remaining(end);
     },500);
   }
-  quote(terms,approval=false){
-    if(!approval)return '<div class="entryLine">Entry <strong>'+Stakes.format(terms.entry)+' SOL</strong></div>';
-    return '<div class="prize" aria-live="polite"><div>Entry each<strong>'+Stakes.format(terms.entry)+' SOL</strong></div>'+
-      '<div>Winner receives<strong>'+Stakes.format(terms.prize)+' SOL</strong></div></div>';
-  }
-  stakePicker(){
-    const buttons=Stakes.presets.map(n=>'<button type="button" data-stake="'+n+'">'+Stakes.format(n)+'</button>').join('');
-    return '<div class="stakes"><div class="pickLabel" aria-live="polite">Entry <strong>'+Stakes.format(this.stake)+' SOL</strong></div>'+
-      '<div class="pickGrid" role="group" aria-label="Entry in SOL">'+buttons+'<button type="button" data-stake="custom">Custom</button></div>'+
-      '<label class="customSize" hidden>Custom SOL <input inputmode="decimal" placeholder="0.01 to 5" autocomplete="off" aria-describedby="stakeHelp"></label>'+
-      '<div id="stakeHelp" role="status" hidden>Enter 0.01 to 5 SOL, up to 4 decimals.</div></div>';
-  }
   bindPicker(){
     const picker=this.card.querySelector('.stakes');
     if(!picker)return;
@@ -148,29 +136,40 @@ class ChallengeLobby {
     }
     return this.stake;
   }
-  payoutRules(terms){
-    const {entry,prize,house}=terms;
-    return '<strong>Payouts</strong><br>The house takes 3% of the two entries. The winner gets 97%. The loser gets 0 SOL.'+
-      '<br>At '+Stakes.format(entry)+' SOL each, the winner gets '+Stakes.format(prize)+' SOL and the house gets '+Stakes.format(house)+' SOL.'+
-      '<br>The host pays the entry network fee. The winner pays the claim network fee. Refunds return both stakes in full. The caller pays the refund network fee.';
-  }
-  payoutDetails(terms){
-    return '<details class="payoutRules"><summary>Payout rules</summary><p>'+this.payoutRules(terms)+'</p></details>';
-  }
+  payoutRules(terms){return Orbital.call('rooms.payouts',terms)}
   async refreshBoard(){
     const now=Date.now()+(this.offset||0);
     if(this.info.enabled&&this.info.session&&(!this.info.me||this.info.me.until-now<50000))
       return this.request('heartbeat',{mode:'sol'});
     return this.request('lobby');
   }
+  navigation(hill){
+    const info=this.info,last=this.read('last');
+    const plan=Orbital.call('rooms.navigation',{info,last,hill,stake:this.stake});
+    const actions={
+      board:()=>this.board(),hill:()=>this.menu(),own:()=>this.open(info.own[0].id),
+      host:rev=>this.start('create','sol',null,rev),bid:rev=>this.start('bid','sol',null,rev),
+      bids:()=>this.matches('SEAT BIDS',info.bids),last:()=>this.open(last),
+      free:()=>this.configure(),practice:rev=>this.start('hill','free',null,rev),
+      receipts:()=>this.matches('RESULTS',info.latest),rules:()=>this.rules()
+    };
+    this.show(hill?'KING OF THE HILL':'BATTLEBOARD',
+      hill?plan.body:Battleboard.render({...info,stake:this.stake}),
+      plan.buttons.map(([action,label,style])=>[label,actions[action],style]));
+    this.follow(null,async rev=>{
+      const fresh=await this.refreshBoard();
+      if(this.version!==rev||this.busy===rev)return;
+      this.info=fresh;
+      if(this.card.querySelector('input:focus,select:focus,input[aria-invalid="true"]'))return;
+      if(Orbital.call('rooms.changed',{previous:info,fresh,hill})){
+        const scroll=this.el.scrollTop;
+        if(hill)this.menu();else this.board();
+        this.el.scrollTop=scroll;
+      }
+    },hill?9000:4500);
+  }
   board(){
-    const info=this.info,buttons=[],last=this.read('last');
-    if(info.own.length)buttons.push(['Your match',()=>this.open(info.own[0].id),'play']);
-    buttons.push(['Free 1v1',()=>this.configure()],['Practice',rev=>this.start('hill','free',null,rev)],
-      ['King of the Hill',()=>this.menu()],['Rules',()=>this.rules()]);
-    if(last&&!info.own.some(r=>r.id===last))buttons.push(['Last duel',()=>this.open(last)]);
-    if(info.latest.length)buttons.push(['Receipts',()=>this.matches('RESULTS',info.latest)]);
-    this.show('BATTLEBOARD',Battleboard.render({...info,stake:this.stake}),buttons);
+    this.navigation(false);
     if(this.card.querySelector('.nameSlot')){
       this.nameBox();
       this.walletPicker();
@@ -193,104 +192,38 @@ class ChallengeLobby {
       custom.oninput=update;
     }
     this.clock=setInterval(()=>Battleboard.tick(this.card,Date.now()+(this.offset||0)),500);
-    const fingerprint=x=>JSON.stringify([x.session,x.me?.id,x.enabled,x.onlineCount,x.rivals,x.incoming,x.bids,x.own,x.open,x.king,x.leaders,x.latest]);
-    const current=fingerprint(info);
-    this.follow(null,async rev=>{
-      const fresh=await this.refreshBoard();
-      if(this.version!==rev||this.busy===rev)return;
-      this.info=fresh;
-      if(current!==fingerprint(fresh)&&!this.card.querySelector('input:focus,select:focus,input[aria-invalid="true"]')){
-        const scroll=this.el.scrollTop;
-        this.board();this.el.scrollTop=scroll;
-      }
-    },4500);
   }
   async fight(button,rev){
-    const {rival,king,room,decline}=button.dataset,info=this.info;
-    if(button.id==='quickDisconnect'){
-      const fresh=await this.request('offline',{mode:'sol'});
-      if(rev===this.version){this.preferredWallet=null;this.info=fresh;this.board()}
-      return;
+    const plan=Orbital.call('rooms.fight',{info:this.info,button:button.id,dataset:{...button.dataset}});
+    switch(plan.action){
+      case 'disconnect':{
+        const fresh=await this.request('offline',{mode:'sol'});
+        if(rev===this.version){this.preferredWallet=null;this.info=fresh;this.board()}
+        return;
+      }
+      case 'connect':
+        await this.ensureSession(rev);
+        if(rev===this.version)this.board();
+        return;
+      case 'decline':return this.cancel(plan,rev);
+      case 'open':return this.open(plan.id);
+      default:return this.start(plan.action,'sol',plan.room,rev,plan.target);
     }
-    if(button.id==='quickConnect'){
-      await this.ensureSession(rev);
-      if(rev===this.version)this.board();
-      return;
-    }
-    if(decline)return this.cancel({id:decline},rev);
-    if(room){
-      if(info.own.some(x=>x.id===room))return this.open(room);
-      const offer=[...info.incoming,...info.bids,...info.open].find(x=>x.id===room);
-      if(!offer)throw Error('That offer has ended.');
-      return this.start('join','sol',offer,rev);
-    }
-    if(king&&king===info.king?.id)return this.start('bid','sol',null,rev);
-    if(rival){
-      const target=info.rivals.find(x=>x.id===rival&&!x.busy);
-      if(!target)throw Error('That player is unavailable.');
-      return this.start('challenge','sol',null,rev,undefined,target);
-    }
-    if(button.id==='quickPost')return this.start('create','sol',null,rev);
   }
   menu(){
-    const {king,leaders,own,bids,latest,enabled,incoming=[]}=this.info;
-    const buttons=[];
-    const lastId=this.read('last');
-    const notice=incoming.length?' ('+incoming.length+' new)':'';
-    buttons.push(['Battleboard'+notice,()=>this.board(),'play']);
-    if(own.length)buttons.push(['Your match',()=>this.open(own[0].id),'small alt']);
-    else if(enabled)buttons.push(['Host duel',rev=>this.start('create','sol',null,rev),'small alt']);
-    if(enabled&&king&&!king.mine&&!own.length)buttons.push(['Challenge king',rev=>this.start('bid','sol',null,rev),'small alt']);
-    if(bids.length&&!own.length)buttons.push(['Seat bids ('+bids.length+')',()=>this.matches('SEAT BIDS',bids),'small alt']);
-
-    buttons.push(['Free 1v1',()=>this.configure()],['Practice',rev=>this.start('hill','free',null,rev)]);
-    if(lastId)buttons.push(['Last duel',()=>this.open(lastId)]);
-    if(latest.length)buttons.push(['Receipts',()=>this.matches('RESULTS',latest)]);
-    buttons.push(['Rules',()=>this.rules()]);
-    this.show('KING OF THE HILL',`
-     <div class="lineup throne">
-       <img class="hillBanner" src="hill.webp" width="1440" height="480" alt="Umpire Toly and a red Lada on a hill above Havana at sunset">
-       <div class="champ"><svg aria-hidden="true"><use href="#cup"/></svg><strong>${king?king.name:'VACANT'}</strong>
-        <b>${king?king.streak+' IN A ROW':'OPEN'}</b></div>
-       ${this.stakePicker()}
-       <div class="note">SOLANA MAINNET · ${enabled?'RANKED':'ENTRIES CLOSED'}</div>
-       ${leaders.slice(0,3).map((x,i)=>'<div class="stat"><span>'+(i+1)+'. '+x.name+(x.king?' ★':'')+'</span><b>'+x.streak+' straight</b></div>').join('')}
-     </div>
-     <p>${king?.mine?'You hold the crown. Keep winning or sit tight.':'Longest win streak takes the crown. One loss resets it.'}</p>
-
-     <div class="nameSlot"></div>`,buttons);
+    this.navigation(true);
     if(!this.info.session)this.nameBox();
+    if(this.card.querySelector('#boardWallet'))this.walletPicker();
     this.bindPicker();
-    const first=this.card.querySelector('#actions .alt');
-    const lastAlt=this.card.querySelectorAll('#actions .alt');
-    if(first)lastAlt[lastAlt.length-1].after(document.createElement('br'));
-    const fingerprint=({king,own,bids,incoming,leaders,latest,enabled})=>JSON.stringify({king,own,bids,incoming,leaders,latest,enabled});
-    this.follow(null,async rev=>{
-      const fresh=await this.refreshBoard();
-      if(rev!==this.version||this.busy===rev||this.card.querySelector('input:focus'))return;
-      const changed=fingerprint(fresh)!==fingerprint(this.info);
-      this.info=fresh;
-      if(changed)this.menu();
-    },9000);
+    const alt=this.card.querySelectorAll('#actions .alt');
+    if(alt.length)alt[alt.length-1].after(document.createElement('br'));
   }
   matches(title,list){
     this.show(title,'<p>Entry per player · Mainnet only</p>',
       [...list.map(x=>[Stakes.format(x.terms.entry)+' SOL · '+x.names.join(' vs ')+(x.bid?' ★':''),()=>this.open(x.id),'small alt']),['Back',()=>this.open()]]);
   }
-  receipt(signature){
-    return '<a target="_blank" rel="noopener" href="https://explorer.solana.com/tx/'+signature+'">Receipt ↗</a>';
-  }
   rules(){
-    this.show('THE RULES',`<div class="lineup">
-      <p>Same bat, same six pitches. Uncaught hits count in feet. Equal score? One pitch each until someone wins.</p>
-      <p>After the first player posts a score, the other has five minutes to reply or forfeits.</p>
-      <p><strong>Battleboard</strong><br>Connect your wallet to go online. Sign in once per 12-hour session, then pick a rival or use Find match to pair with another player at your entry. You can decline a direct challenge. Unanswered offers expire after five minutes.</p>
-      <p><strong>Ranked · Mainnet only</strong><br>Pick 0.01 to 5 SOL. Your opponent matches that entry. The challenger sets the price of a seat bid. The king can accept or pass. Both players sign one escrow deposit.</p>
-      <p>The server times each swing and calls the winner. Lag can affect hits. Claim within 24 hours of matchup. After that, only refunds are available.</p>
-      <p>The longest active winning streak holds the crown. A loss or forfeit resets your streak. Equal streaks go to whoever got there first.</p>
-      <p class="note">Every ranked win counts once at any stake. Sitting out and free games leave your streak intact.</p>
-      <p class="ruleEnd">${this.payoutRules(Stakes.terms(this.stake))}</p>
-    </div>`,[['Back to hill',()=>this.open()]]);
+    this.show('THE RULES',Orbital.call('rooms.rules',this.stake),[['Back to hill',()=>this.open()]]);
   }
   nameBox(){
     const el=this.card.querySelector('.nameSlot');
@@ -358,27 +291,14 @@ class ChallengeLobby {
     window.addEventListener('duel-wallets-changed',load);
     load();
   }
-  configure(room=null,mode=room?.mode||'free',target=null){
-    const sol=mode!=='free',bid=mode==='bid'||room?.bid;
-    const heading=target?'VS '+target.name:bid?'SEAT BATTLE':room&&!sol?'BEAT '+room.players[0].score.feet+' FT':'HEAD TO HEAD';
-    const list=this.wallets(),signedIn=sol&&this.info.session;
-    if(sol&&!room)this.stake=this.selectedStake();
-    const rules=sol?`<p><strong>SOLANA MAINNET</strong></p>
-      ${room?this.quote(room.terms):this.stakePicker()}
-      ${bid?'<p>Beat the king to break their streak. The longest active streak gets the crown.</p>':''}
-      <p class="note">We check both SOL balances before entry. Both players sign one escrow deposit. The server calls the winner. Claim within 24 hours of matchup or both stakes become refundable. Host pays the entry network fee. Winner pays the claim network fee.</p>
-      ${this.payoutDetails(room?.terms||Stakes.terms(this.stake))}
-      ${signedIn?'':list.length?'<select id="boardWallet" aria-label="Solana wallet"></select><select id="boardAccount" aria-label="Player account" hidden></select><small id="accountHelp" hidden></small>':'<p>Open in a Solana wallet browser with Mainnet enabled.</p>'}`:
-      '<p class="note">Free duel · No wallet · No ranked wins</p>';
-    this.show(heading,`<div class="lineup">${room?'Challenged by <b>'+room.players[0].name+'</b>':target?'Only <b>'+target.name+'</b> can accept this duel.':bid?'Offer the king a battle.':sol?'Post an open game or share your link.':'Play first. Send the link to a friend.'}
-      <p>Six pitches each. Most feet wins. Sudden death on equal scores.</p>${rules}</div>
-      <p class="nameSlot"></p>`,[
-      ...(!sol||signedIn||list.length?[[target?'Send challenge':sol?(bid?(room?'Accept bid':'Send bid'):(room?'Join duel':'Open duel')):'Play round',
-        rev=>this.start(room?'join':target?'challenge':bid?'bid':'create',sol?'sol':'free',room,rev,list,target),'play']]:[]),
-      ...(room?.canAccept?[['Decline',rev=>this.cancel(room,rev)]]:[]),
-      ['Back to hill',()=>this.open()]]);
-    if(!signedIn)this.nameBox();
-    this.bindPicker();
+  configure(room=null){
+    const plan=Orbital.call('rooms.configure',{room,signedIn:!!this.info.session});
+    const actions={
+      start:rev=>this.start(plan.action,plan.mode,room,rev),
+      decline:rev=>this.cancel(room,rev),back:()=>this.open()
+    };
+    this.show(plan.title,plan.body,plan.buttons.map(([action,label,style])=>[label,actions[action],style]));
+    if(plan.name)this.nameBox();
     if(this.card.querySelector('#boardWallet'))this.walletPicker();
   }
   async calibrate(){
@@ -450,10 +370,10 @@ class ChallengeLobby {
   progress(message){
     (this.card.querySelector('#boardStatus')||this.card.querySelector('#hint')).textContent=message;
   }
-  async start(action,mode,room,rev,list,target){
+  async start(action,mode,room,rev,target){
     const sol=mode==='sol',reign=this.info.king?.id;
     const stake=sol?(room?room.terms.entry:this.selectedStake()):undefined;
-    const session=sol?await this.ensureSession(rev,list):null;
+    const session=sol?await this.ensureSession(rev):null;
     if(this.version!==rev)return;
     const name=session?.name||this.playerName();
     if(sol)this.progress('Checking Mainnet balance…');
@@ -512,115 +432,54 @@ class ChallengeLobby {
     };
     send();
   }
-  async next(data,intent){
-    // Only continue a match selected here. A link, tab reload or return from play
-    // must never open a wallet prompt or start a live pitch by itself.
-    if(intent&&(intent.id!==data.id||intent.stake!==data.terms?.entry||
-       intent.wallet!==data.players[data.seat]?.wallet||data.mode!=='sol'))intent=null;
-    if(intent?.approved&&data.phase==='play'&&data.round===0&&data.turn?.index===0&&
-       !data.turn.pitch&&!document.hidden){
-      const rival=data.players[1-data.seat];
-      this.room(data);
-      await this.run(()=>this.rankedPlay({...data,target:rival?.ready?rival.score.feet:undefined}));
-      return;
+  async next(data,intent,previous,status=false){
+    const route=Orbital.call('rooms.route',{data,intent,previous,status,hidden:document.hidden});
+    switch(route){
+      case 'idle':return;
+      case 'configure':return this.configure(data);
+      case 'begin':{
+        const target=this.room(data);
+        return this.run(()=>this.rankedPlay({...data,target}));
+      }
+      case 'extra':return this.rankedPlay({...data,target:undefined});
+      case 'room':this.room(data,intent);return;
+      default:throw Error('Unknown room state.');
     }
-    if(data.phase!=='expired'&&data.round>0&&(data.seed!=null||data.turn)&&!document.hidden){
-      await this.rankedPlay({...data,target:undefined});
-    }else this.room(data,intent);
   }
   async status(id,rev){
     const data=await this.request('status',{room:id});
-    if(this.version!==rev)return;
-    if(data.seat<0&&!data.busy&&data.winner===undefined&&(data.mode==='free'&&data.players[0].ready||
-      data.phase==='open'&&(!data.bid||data.canAccept)))this.configure(data);
-    else await this.next(data);
+    if(this.version===rev)await this.next(data,null,null,true);
   }
   room(data,intent){
-    const {players,seat,winner,id,mode,phase,round,deadline}=data;
-    const final=winner!==undefined,sol=mode==='sol';
-    const entry=sol?Stakes.format(data.terms.entry):'',prize=sol?Stakes.format(data.terms.prize):'';
-    const title=data.refunded?'REFUNDED':data.canRefund?'REFUND READY':final?(winner===seat?'YOU WIN':seat<0?'FINAL SCORE':'YOU LOSE'):
-      phase==='closed'?'CLOSED':phase==='open'&&data.queued?'IN QUEUE':round?'SUDDEN DEATH':data.bid?'SEAT BATTLE':'CHALLENGE';
-    const buttons=[];
-    let detail='',poll=false,end=null;
-    if(data.refunded||data.canRefund){
-      if(final)detail+='<p>'+players[winner].name+' won. The claim window has closed.</p>';
-      detail+='<p>Both players get their '+entry+' SOL back.</p>';
-      if(data.refunded)detail+=this.receipt(data.refunded);
-      else{
-        poll=true;
-        if(data.claimPending)detail+='<p>Confirming refund…</p>';
-        else if(seat>=0){
-          detail+='<p class="note">You pay the network fee for both refunds.</p>';
-          buttons.push(['Refund both',rev=>this.sign(data,rev,true),'play']);
-        }
-      }
-    }else if(final){
-      if(data.forfeit)detail+='<p>'+players[1-winner].name+' ran out of time.</p>';
-      if(sol){
-        detail+='<p><strong>'+players[winner].name+' wins '+prize+' SOL</strong></p>';
-        detail+='<p>'+data.streak+' in a row for '+players[winner].name+'.</p>';
-        if(data.crowned)detail+='<p>'+data.crowned+' takes the crown!</p>';
-        if(data.paid)detail+=this.receipt(data.paid);
-        else if(data.claimPending)detail+='<p>Confirming on Mainnet…</p>';
-        else if(winner===seat){
-          detail+='<p class="note">Sign to collect. You pay the network fee.</p>';
-          buttons.push(['Claim '+prize+' SOL',rev=>this.sign(data,rev,true),'play']);
-        }else detail+='<p>Waiting for the winner to claim.</p>';
-        poll=!data.paid;
-      }
-      buttons.push(['New duel',()=>sol?this.open():this.configure(),'small alt']);
-    }else if(phase==='closed'){
-      detail='<p>Entry closed. No duel funded.</p>';
-    }else if(phase==='sign'&&seat>=0){
-      detail='<p>One escrow locks both entries. The host pays the entry network fee. The server calls the winner, who signs and pays the claim network fee.</p>'+this.payoutDetails(data.terms);
-      if(data.signed)detail+='<p>Signed. Waiting for the other player…</p>';
-      else buttons.push(['Approve '+entry+' SOL',rev=>this.sign(data,rev),'play']);
-      end=data.expires;poll=true;
-    }else if(phase==='confirm'){
-      detail='<p>Confirming both entries on Mainnet…</p>';poll=true;
-    }else if(seat>=0&&(data.seed!=null||data.turn)){
-      detail=round?'<p>One pitch each. Play until someone wins.</p>':'<p>Both players are in. Six pitches each.</p>';
-      buttons.push([round?'Next pitch':'Play round',()=>this.rankedPlay({...data,target:round?undefined:players[1-seat]?.ready?players[1-seat].score.feet:undefined}),'play']);
-      end=deadline;poll=true;
-    }else if(seat===0&&players.length===1){
-      detail=data.direct?'<p>Challenge sent to <strong>'+data.targetName+'</strong>. Waiting for their reply.</p>':data.bid?'<p>Bid sent. The king can accept or pass.</p>':
-        '<p>'+(data.queued?'Looking for a rival at '+entry+' SOL. Keep this open for the wallet prompt.':sol?'Open duel. First to join gets the seat.':'Share this link within 24 hours.')+'</p><input aria-label="Challenge link" readonly>';
-      if(!data.bid&&!data.direct)buttons.push(['Copy invite',async()=>{
-        try{await navigator.clipboard.writeText(location.origin+'/?duel='+id);this.card.querySelector('#hint').textContent='Copied!'}
+    const {id,mode}=data;
+    const refundDate=data.refundAt?new Date(data.refundAt).toLocaleString():undefined;
+    const plan=Orbital.call('rooms.show',{data,intent,refundDate,hidden:document.hidden});
+    const target=plan.target??undefined;
+    const invite=location.origin+'/?duel='+id;
+    const actions={
+      claim:rev=>this.sign(data,rev,true),
+      approve:rev=>this.sign(data,rev),
+      cancel:rev=>this.cancel(data,rev),
+      free:()=>this.configure(),
+      board:()=>this.open(),
+      home:this.home,
+      refresh:()=>this.open(id),
+      play:()=>this.rankedPlay({...data,target}),
+      copy:async()=>{
+        try{await navigator.clipboard.writeText(invite);this.progress('Copied!')}
         catch{this.card.querySelector('input').select()}
-      },'play']);
-      end=sol?data.expires:null;poll=true;
-    }else{
-      detail='<p>Waiting for the other player…</p>';poll=true;end=deadline;
-    }
-    if(sol&&seat>=0&&data.escrow&&phase!=='closed'&&!data.paid&&!data.refunded){
-      detail+='<p class="note"><a target="_blank" rel="noopener" href="https://explorer.solana.com/address/'+data.escrow+'">Match escrow ↗</a>';
-      if(!data.canRefund)detail+='<br>Claim by '+new Date(data.refundAt).toLocaleString()+'. After that, both entries are refundable.';
-      detail+='</p>';
-    }
-    if(end)detail+='<p class="note">'+(deadline?'Reply within ':'Offer expires in ')+'<time>'+this.remaining(end)+'</time></p>';
-    if(seat>=0&&(phase==='sign'||phase==='open'))buttons.push([phase==='open'&&data.queued?'Leave queue':'Cancel entry',rev=>this.cancel(data,rev)]);
-    buttons.push(['Refresh',()=>this.open(id)],[sol?'Battleboard':'Hill',()=>this.open()],['Title screen',this.home]);
-    const seats=[0,1].map(i=>{
-      const p=players[i];
-      const value=!p?'Waiting':p.score?p.score.feet+' FT':phase==='open'?'Ready':'Entry';
-      return '<div class="stat"><span>'+(winner===i?'★ ':'')+(p?.name||'OPEN')+(i===seat?' (you)':'')+'</span><b>'+value+'</b></div>';
-    }).join('');
-    this.show(title,'<div class="lineup">'+seats+(sol?this.quote(data.terms,phase==='sign'&&seat>=0):'')+'</div><p class="note">'+(sol?'SOLANA MAINNET':'Free duel')+'</p>'+detail,buttons);
-    const link=this.card.querySelector('input');if(link)link.value=location.origin+'/?duel='+id;
-    const prompt=intent&&!intent.approved&&phase==='sign'&&seat>=0&&!data.signed&&data.entry;
-    // Consume this once, even on rejection or if a background tab misses it.
-    if(prompt)intent=null;
-    if(poll&&(seat>=0||mode==='free'&&players.length===1))this.follow(end,async rev=>{
+      }
+    };
+    this.show(plan.title,plan.body,plan.buttons.map(([action,label,style])=>[label,actions[action],style]));
+    const link=this.card.querySelector('input');if(link)link.value=invite;
+    const time=this.card.querySelector('time');if(time)time.textContent=this.remaining(plan.end);
+    // Never retain a consumed intent, even if the wallet rejects the prompt.
+    if(plan.period)this.follow(plan.end,async rev=>{
       const fresh=await this.request('status',{room:id,mode});
       if(this.version!==rev||this.busy===rev)return;
-      const fingerprint=({phase,round,winner,paid,players,signed,fundingId,canRefund,refunded,claimPending})=>JSON.stringify([phase,round,winner,paid,players,signed,fundingId,canRefund,refunded,claimPending]);
-      if(fingerprint(fresh)!==fingerprint(data)){
-        if(seat<0&&fresh.mode==='free'&&!fresh.busy&&fresh.players[0].ready)this.configure(fresh);
-        else await this.next(fresh,intent);
-      }
-    },phase==='confirm'?2200:sol&&['open','sign'].includes(phase)?3000:5500);
-    if(prompt&&!document.hidden)this.run(rev=>this.sign(data,rev));
+      await this.next(fresh,plan.retain?intent:null,data);
+    },plan.period);
+    if(plan.prompt)this.run(rev=>this.sign(data,rev));
+    return target;
   }
 }
