@@ -4,7 +4,9 @@
 const duelWallets=new Set();
 const walletAPI={register(...wallets){
   wallets.forEach(w=>duelWallets.add(w));
-  return ()=>wallets.forEach(w=>duelWallets.delete(w));
+  const changed=()=>window.dispatchEvent(new Event('duel-wallets-changed'));
+  changed();
+  return ()=>{wallets.forEach(w=>duelWallets.delete(w));changed()};
 }};
 window.addEventListener('wallet-standard:register-wallet',e=>e.detail(walletAPI));
 window.dispatchEvent(new CustomEvent('wallet-standard:app-ready',{detail:walletAPI}));
@@ -12,7 +14,7 @@ window.dispatchEvent(new CustomEvent('wallet-standard:app-ready',{detail:walletA
 class ChallengeLobby {
   constructor(home,play){
     this.el=document.getElementById('lobby');this.card=document.getElementById('hillCard');
-    this.stake=Stakes.defaultEntry;
+    this.stake=Stakes.min;
     this.card.addEventListener('click',event=>{
       const button=event.target.closest('.battleboard button');
       if(!button||button.disabled)return;
@@ -24,6 +26,7 @@ class ChallengeLobby {
   read(key){try{return localStorage.getItem('fudel.pvp.'+key)}catch{return null}}
   save(key,value){try{localStorage.setItem('fudel.pvp.'+key,value)}catch{}}
   hide(){
+    this.stopWatching?.();
     this.version++;clearTimeout(this.timer);clearInterval(this.clock);this.el.hidden=true;
     if(location.search.includes('duel=')||location.search.includes('pvp='))history.replaceState(null,'',location.pathname);
   }
@@ -40,6 +43,7 @@ class ChallengeLobby {
     return value;
   }
   show(title,body,buttons=[]){
+    this.stopWatching?.();
     clearTimeout(this.timer);clearInterval(this.clock);this.version++;this.el.hidden=false;
     this.card.innerHTML='<h2>'+title+'</h2>'+body+'<div id="actions"></div><p role="status" id="hint"></p>';
     for(const [text,fn,style='small'] of buttons){
@@ -169,11 +173,7 @@ class ChallengeLobby {
     this.show('BATTLEBOARD',Battleboard.render({...info,stake:this.stake}),buttons);
     if(this.card.querySelector('.nameSlot')){
       this.nameBox();
-      const select=this.card.querySelector('#boardWallet'),list=this.wallets();
-      list.forEach((w,i)=>select.add(new Option(w.name,String(i))));
-      select.hidden=list.length<2;
-      if(this.preferredWallet&&list.includes(this.preferredWallet))select.selectedIndex=list.indexOf(this.preferredWallet);
-      select.onchange=()=>this.preferredWallet=list[select.selectedIndex];
+      this.walletPicker();
     }
     const stake=this.card.querySelector('#boardStake'),custom=this.card.querySelector('#boardCustom');
     if(stake){
@@ -284,7 +284,7 @@ class ChallengeLobby {
     this.show('THE RULES',`<div class="lineup">
       <p>Same bat, same six pitches. Uncaught hits count in feet. Equal score? One pitch each until someone wins.</p>
       <p>After the first player posts a score, the other has five minutes to reply or forfeits.</p>
-      <p><strong>Battleboard</strong><br>Connect your wallet to go online. Sign in once per 12-hour session, then pick a rival or post a public duel. You can decline a direct challenge. Unanswered offers expire after five minutes.</p>
+      <p><strong>Battleboard</strong><br>Connect your wallet to go online. Sign in once per 12-hour session, then pick a rival or use Find match to pair with another player at your entry. You can decline a direct challenge. Unanswered offers expire after five minutes.</p>
       <p><strong>Ranked · Mainnet only</strong><br>Pick 0.01 to 5 SOL. Your opponent matches that entry. The challenger sets the price of a seat bid. The king can accept or pass. Both players sign one escrow deposit.</p>
       <p>The server times each swing and calls the winner. Lag can affect hits. Claim within 24 hours of matchup. After that, only refunds are available.</p>
       <p>The longest active winning streak holds the crown. A loss or forfeit resets your streak. Equal streaks go to whoever got there first.</p>
@@ -303,6 +303,61 @@ class ChallengeLobby {
   wallets(){
     return [...duelWallets].filter(w=>w.features?.['standard:connect']&&w.features['solana:signMessage']&&w.features['solana:signTransaction']&&w.chains.includes('solana:mainnet'));
   }
+  walletPicker(){
+    const select=this.card.querySelector('#boardWallet');
+    const account=this.card.querySelector('#boardAccount');
+    const help=this.card.querySelector('#accountHelp');
+    let unsubscribe,providers=[];
+    const update=(accounts,reset=false)=>{
+      const eligible=(accounts||[]).filter(a=>a.chains.includes('solana:mainnet'));
+      const previous=reset?null:this.selectedAddress;
+      account.replaceChildren();
+      for(const a of eligible){
+        const address=a.address,blocked=address===this.info.feeWallet;
+        const label=(blocked?'Fee wallet':a.label||'Player')+' · '+address.slice(0,6)+'…'+address.slice(-6);
+        const option=new Option(label,address);
+        option.disabled=blocked;option.title=address;account.add(option);
+      }
+      const available=eligible.filter(a=>a.address!==this.info.feeWallet);
+      this.selectedAddress=available.find(a=>a.address===previous)?.address||available[0]?.address;
+      account.value=this.selectedAddress||eligible[0]?.address||'';
+      account.hidden=!eligible.length;
+      const blocked=eligible.length&&!available.length;
+      help.textContent=!providers.length?'Open in a Mainnet wallet browser or enable your Solana extension.':
+        blocked?'This is the fee wallet. Switch accounts in your wallet, then reconnect.':
+        available.length<eligible.length?'Fee wallet excluded. Check your player account before signing.':'';
+      help.hidden=!help.textContent;
+    };
+    const watch=()=>{
+      unsubscribe?.();
+      const wallet=providers[select.selectedIndex];
+      const changed=wallet!==this.preferredWallet;
+      this.preferredWallet=wallet;
+      update(wallet?.accounts,changed);
+      unsubscribe=wallet?.features['standard:events']?.on('change',event=>{
+        if(!event.accounts)return;
+        update(event.accounts);
+        if(this.busy!==this.version)this.progress('');
+      });
+    };
+    const load=()=>{
+      providers=this.wallets();
+      select.replaceChildren();
+      providers.forEach((w,i)=>select.add(new Option(w.name,String(i))));
+      select.hidden=providers.length<2;
+      if(providers.includes(this.preferredWallet))select.selectedIndex=providers.indexOf(this.preferredWallet);
+      watch();
+    };
+    select.onchange=()=>{watch();this.progress('')};
+    account.onchange=()=>{this.selectedAddress=account.value;this.progress('')};
+    this.updateAccounts=update;
+    this.stopWatching=()=>{
+      unsubscribe?.();this.updateAccounts=null;this.stopWatching=null;
+      window.removeEventListener('duel-wallets-changed',load);
+    };
+    window.addEventListener('duel-wallets-changed',load);
+    load();
+  }
   configure(room=null,mode=room?.mode||'free',target=null){
     const sol=mode!=='free',bid=mode==='bid'||room?.bid;
     const heading=target?'VS '+target.name:bid?'SEAT BATTLE':room&&!sol?'BEAT '+room.players[0].score.feet+' FT':'HEAD TO HEAD';
@@ -313,7 +368,7 @@ class ChallengeLobby {
       ${bid?'<p>Beat the king to break their streak. The longest active streak gets the crown.</p>':''}
       <p class="note">We check both SOL balances before entry. Both players sign one escrow deposit. The server calls the winner. Claim within 24 hours of matchup or both stakes become refundable. Host pays the entry network fee. Winner pays the claim network fee.</p>
       ${this.payoutDetails(room?.terms||Stakes.terms(this.stake))}
-      ${signedIn?'':list.length?'<select aria-label="Solana wallet"></select>':'<p>Open in a Solana wallet browser with Mainnet enabled.</p>'}`:
+      ${signedIn?'':list.length?'<select id="boardWallet" aria-label="Solana wallet"></select><select id="boardAccount" aria-label="Player account" hidden></select><small id="accountHelp" hidden></small>':'<p>Open in a Solana wallet browser with Mainnet enabled.</p>'}`:
       '<p class="note">Free duel · No wallet · No ranked wins</p>';
     this.show(heading,`<div class="lineup">${room?'Challenged by <b>'+room.players[0].name+'</b>':target?'Only <b>'+target.name+'</b> can accept this duel.':bid?'Offer the king a battle.':sol?'Post an open game or share your link.':'Play first. Send the link to a friend.'}
       <p>Six pitches each. Most feet wins. Sudden death on equal scores.</p>${rules}</div>
@@ -324,8 +379,7 @@ class ChallengeLobby {
       ['Back to hill',()=>this.open()]]);
     if(!signedIn)this.nameBox();
     this.bindPicker();
-    const select=this.card.querySelector('select');
-    if(select)list.forEach((w,i)=>select.add(new Option(w.name,String(i))));
+    if(this.card.querySelector('#boardWallet'))this.walletPicker();
   }
   async calibrate(){
     // Estimate server time at the next request's arrival. Never send client timing.
@@ -341,11 +395,13 @@ class ChallengeLobby {
     const best=samples.sort((a,b)=>a.rtt-b.rtt)[0];
     await this.play({...round,serverOffset:best.offset});
   }
-  async connect(w){
+  async connect(w,expected){
     const {accounts}=await w.features['standard:connect'].connect();
-    const account=accounts.find(a=>a.chains.includes('solana:mainnet'));
-    if(!account)throw Error('Switch your wallet to Mainnet.');
-    return account;
+    const mainnet=accounts.filter(a=>a.chains.includes('solana:mainnet'));
+    if(expected)return mainnet.find(a=>a.address===expected);
+    this.updateAccounts?.(mainnet);
+    if(!mainnet.length)throw Error('Switch your wallet to Mainnet.');
+    return mainnet.find(a=>a.address===this.selectedAddress)||mainnet[0];
   }
   playerName(){
     const field=this.card.querySelector('.nameSlot input');
@@ -359,8 +415,13 @@ class ChallengeLobby {
     const index=this.card.querySelector('select[aria-label="Solana wallet"]')?.selectedIndex;
     const w=list[index>=0?index:0];
     if(!w)throw Error('Open the game in a Solana wallet browser with Mainnet enabled.');
-    const account=w.accounts?.find(a=>a.chains.includes('solana:mainnet'))||await this.connect(w);
+    const selected=this.card.querySelector('#boardAccount')?.value;
+    let account=w.accounts?.find(a=>a.address===selected&&a.chains.includes('solana:mainnet'));
+    if(!account)account=await this.connect(w);
     if(this.version!==rev)return;
+    if(account.address===this.info.feeWallet)
+      throw Error('The fee wallet cannot play. Switch to a different funded Mainnet account.');
+    if(selected&&account.address!==selected)throw Error('Account changed. Check the selected player and reconnect.');
     const nonce=this.info.nonce||(await this.request('lobby')).nonce;
     if(this.version!==rev)return;
     const time=Math.floor(Date.now()+(this.offset||0));
@@ -396,7 +457,8 @@ class ChallengeLobby {
     if(this.version!==rev)return;
     const name=session?.name||this.playerName();
     if(sol)this.progress('Checking Mainnet balance…');
-    const data=await this.request(action,{name,mode,stake,room:room?.id,sessionWallet:session?.wallet,reign,target:target?.id});
+    const match=sol&&action==='create'&&this.card.querySelector('#quickPost')?true:undefined;
+    const data=await this.request(action,{name,mode,stake,match,room:room?.id,sessionWallet:session?.wallet,reign,target:target?.id});
     if(this.version!==rev)return;
     if(sol&&(data.terms?.entry!==stake||data.players[data.seat]?.wallet!==session.wallet||
       (room&&room.id!==data.id)))throw Error('Entry changed. Refresh the match.');
@@ -415,8 +477,8 @@ class ChallengeLobby {
     const w=wallets.find(x=>x.accounts.some(a=>a.address===wallet))||
       (wallets.includes(preferred)?preferred:wallets[0]);
     if(!w||this.info.network!=='solana:mainnet')throw Error('Reconnect your Mainnet wallet.');
-    const account=w.accounts.find(x=>x.address===wallet)||await this.connect(w);
-    if(account.address!==wallet)throw Error('Use the same wallet that entered this match.');
+    const account=w.accounts.find(x=>x.address===wallet)||await this.connect(w,wallet);
+    if(account?.address!==wallet)throw Error('Use the same wallet that entered this match.');
     if(this.version!==rev)return;
     if(!claim)this.card.querySelector('#hint').textContent='Checking both balances…';
     const offer=await this.request(claim?'prepareClaim':'preflight',{room:room.id,mode:'sol',blockhash:room.fundingId});
@@ -478,7 +540,7 @@ class ChallengeLobby {
     const final=winner!==undefined,sol=mode==='sol';
     const entry=sol?Stakes.format(data.terms.entry):'',prize=sol?Stakes.format(data.terms.prize):'';
     const title=data.refunded?'REFUNDED':data.canRefund?'REFUND READY':final?(winner===seat?'YOU WIN':seat<0?'FINAL SCORE':'YOU LOSE'):
-      phase==='closed'?'CLOSED':round?'SUDDEN DEATH':data.bid?'SEAT BATTLE':'CHALLENGE';
+      phase==='closed'?'CLOSED':phase==='open'&&data.queued?'IN QUEUE':round?'SUDDEN DEATH':data.bid?'SEAT BATTLE':'CHALLENGE';
     const buttons=[];
     let detail='',poll=false,end=null;
     if(data.refunded||data.canRefund){
@@ -523,7 +585,7 @@ class ChallengeLobby {
       end=deadline;poll=true;
     }else if(seat===0&&players.length===1){
       detail=data.direct?'<p>Challenge sent to <strong>'+data.targetName+'</strong>. Waiting for their reply.</p>':data.bid?'<p>Bid sent. The king can accept or pass.</p>':
-        '<p>'+(sol?'Open duel. First to join gets the seat.':'Share this link within 24 hours.')+'</p><input aria-label="Challenge link" readonly>';
+        '<p>'+(data.queued?'Looking for a rival at '+entry+' SOL. Keep this open for the wallet prompt.':sol?'Open duel. First to join gets the seat.':'Share this link within 24 hours.')+'</p><input aria-label="Challenge link" readonly>';
       if(!data.bid&&!data.direct)buttons.push(['Copy invite',async()=>{
         try{await navigator.clipboard.writeText(location.origin+'/?duel='+id);this.card.querySelector('#hint').textContent='Copied!'}
         catch{this.card.querySelector('input').select()}
@@ -538,7 +600,7 @@ class ChallengeLobby {
       detail+='</p>';
     }
     if(end)detail+='<p class="note">'+(deadline?'Reply within ':'Offer expires in ')+'<time>'+this.remaining(end)+'</time></p>';
-    if(seat>=0&&(phase==='sign'||phase==='open'))buttons.push(['Cancel entry',rev=>this.cancel(data,rev)]);
+    if(seat>=0&&(phase==='sign'||phase==='open'))buttons.push([phase==='open'&&data.queued?'Leave queue':'Cancel entry',rev=>this.cancel(data,rev)]);
     buttons.push(['Refresh',()=>this.open(id)],[sol?'Battleboard':'Hill',()=>this.open()],['Title screen',this.home]);
     const seats=[0,1].map(i=>{
       const p=players[i];

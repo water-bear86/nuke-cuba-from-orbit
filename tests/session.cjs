@@ -5,11 +5,18 @@ const bs58=require('node:module').createRequire(require.resolve('../dist/transfe
 const {league}=require('../dist/crown.cjs');
 const stake=10_000_000;
 let now=1_800_000_000_000,book,emptyWallet;
-const checks=[];
+const checks=[],short=new Set();
+let unavailable;
 const store={async read(){return structuredClone(book)},async update(key,fn){book=await fn(await this.read());return book}};
+const fee=player('HOUSE'),referee=player('REF'),program=player('ESCROW');
 const run=league(store,{
+  house:fee.wallet,referee:referee.wallet,program:program.wallet,
   async ready(){},async lobbyReady(){},
-  async checkFunds(wallet){checks.push(wallet);if(wallet===emptyWallet)throw Object.assign(Error('Insufficient SOL'),{status:409})},
+  async checkFunds(wallet){
+    checks.push(wallet);
+    if(wallet===unavailable)throw Object.assign(Error('RPC unavailable'),{status:503});
+    if(wallet===emptyWallet||short.has(wallet))throw Object.assign(Error('Insufficient SOL'),{status:409});
+  },
   async prepare(){},async latest(){return {blockhash:'mock'}},entry(){return 'mock'}
 },()=>now);
 function player(name){
@@ -20,14 +27,23 @@ function player(name){
     const msg=Buffer.from('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+id+'\n'+now);
     return {wallet,time:now,signature:sign(null,msg,pair.privateKey).toString('base64')};
   };
-  return {wallet,call,connect:()=>call('presence',{name,login:login()})};
+  return {wallet,call,login,connect:()=>call('presence',{name,login:login()})};
 }
 (async()=>{
   const a=player('ALICE'),b=player('BOB'),stranger=player('OTHER');
+  assert.equal((await stranger.call('board')).feeWallet,fee.wallet);
+  for(const [role,reason] of [[fee,/fee wallet/],[referee,/referee wallet/],[program,/program address/]]){
+    await assert.rejects(role.connect(),reason);
+    await assert.rejects(role.call('create',{stake,name:'TEST',login:role.login()}),reason);
+  }
+  assert.equal(checks.length,0);
   const until=now+43_200_000;
   const first=await a.connect();await b.connect();
+  assert.equal(first.feeWallet,fee.wallet);
   assert.deepEqual(first.session,{name:'ALICE',wallet:a.wallet,until});
   const publicView=await stranger.call('board');
+  assert.equal(publicView.feeWallet,fee.wallet);
+  for(const secret of [referee.wallet,program.wallet])assert(!JSON.stringify(publicView).includes(secret));
   assert.equal(publicView.session,null);assert(!JSON.stringify(publicView).includes(a.wallet));
   await assert.rejects(stranger.call('create',{stake}),{status:401});
   await assert.rejects(a.call('create',{stake,sessionWallet:b.wallet}),{status:403});
@@ -35,6 +51,7 @@ function player(name){
   now+=91_000;
   assert.equal((await a.call('board')).me,null);
   const restored=await a.call('heartbeat');
+  assert.equal(restored.feeWallet,fee.wallet);
   assert(restored.me);assert.equal(restored.session.until,until);
   const target=(await b.call('heartbeat')).me.id;
   emptyWallet=a.wallet;
@@ -49,5 +66,69 @@ function player(name){
   const expired=await a.call('heartbeat');
   assert.equal(expired.me,null);assert.equal(expired.session,null);
   await assert.rejects(a.call('create',{stake}),{status:401});
-  console.log('PASS authenticated wallet sessions, private identity, heartbeat recovery, fresh balance checks, logout and absolute expiry');
+  async function queue(p,entry=stake,match=true){
+    await p.connect();
+    return p.call('create',{stake:entry,match});
+  }
+  const ordinary=await queue(player('PUBLIC'),stake,false);
+  assert.equal(ordinary.queued,false);
+  const firstOffer=await queue(a);
+  assert.equal(firstOffer.queued,true);assert.equal(firstOffer.phase,'open');
+  const otherSize=await queue(stranger,stake*2);
+  assert.equal(otherSize.phase,'open');
+  now++;
+  const sameName=await queue(player('ALICE'));
+  assert.equal(sameName.phase,'open');
+  const paired=await queue(b);
+  assert.equal(paired.id,firstOffer.id);assert.equal(paired.seat,1);
+  assert.equal(paired.phase,'sign');assert.equal(paired.queued,true);
+  assert.deepEqual(checks.slice(-2),[a.wallet,b.wallet]);
+  assert.equal((await a.call('status',{room:paired.id})).phase,'sign');
+  const board=await player('WATCH').call('board');
+  assert.deepEqual(board.open.map(x=>x.id),[sameName.id,otherSize.id,ordinary.id]);
+  assert.deepEqual(board.open.map(x=>x.queued),[true,true,false]);
+  // Simulate a competing cancellation winning the first conditional write.
+  const next=player('NEXT');
+  await next.connect();
+  const update=store.update;
+  store.update=async function(key,fn){
+    const discarded=await fn(await this.read());
+    assert.equal(discarded.rooms[sameName.id].phase,'sign');
+    book.rooms[sameName.id].phase='closed';
+    return update.call(this,key,fn);
+  };
+  const retried=await next.call('create',{stake,match:true});
+  store.update=update;
+  assert.notEqual(retried.id,sameName.id);assert.equal(retried.phase,'open');
+  assert.equal(retried.seat,0);assert.equal(retried.players[0].wallet,next.wallet);
+  now=retried.expires;
+  const afterExpiry=await queue(player('LATER'));
+  assert.equal(afterExpiry.phase,'open');assert.notEqual(afterExpiry.id,retried.id);
+  const head=player('HOST'),second=player('HOST'),guest=player('GUEST');
+  const stale=await queue(head,stake*2),valid=await queue(second,stake*2);
+  await guest.connect();
+  const seek=()=>guest.call('create',{stake:stake*2,match:true});
+  unavailable=head.wallet;
+  await assert.rejects(seek(),{status:503,message:'RPC unavailable'});
+  assert.equal(book.rooms[stale.id].phase,'open');
+  unavailable=null;short.add(head.wallet);emptyWallet=guest.wallet;
+  await assert.rejects(seek(),{status:409,message:'Insufficient SOL'});
+  assert.equal(book.rooms[stale.id].phase,'open');
+  emptyWallet=null;
+  await assert.rejects(guest.call('join',{stake:stake*2,room:stale.id}),/Opponent no longer/);
+  const recovered=await seek();
+  assert.equal(recovered.id,valid.id);assert.equal(recovered.phase,'sign');
+  assert.equal(book.rooms[stale.id].phase,'closed');
+  assert.deepEqual(checks.slice(-4),[head.wallet,guest.wallet,second.wallet,guest.wallet]);
+  assert(!JSON.stringify(recovered).includes(head.wallet));
+  const staleGroup=[];
+  for(let i=0;i<4;i++){
+    const host=player('STALE');
+    staleGroup.push(await queue(host,stake*3));
+    short.add(host.wallet);
+  }
+  const fallback=await queue(player('NEW'),stake*3);
+  assert.equal(fallback.phase,'open');assert.equal(fallback.seat,0);
+  assert.deepEqual(staleGroup.map(r=>book.rooms[r.id].phase),['closed','closed','closed','open']);
+  console.log('PASS wallet roles, private sessions, exact-stake queue, conditional retry, expiry, bounded skips and error propagation');
 })().catch(e=>{console.error(e);process.exitCode=1});

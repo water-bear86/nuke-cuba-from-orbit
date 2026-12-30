@@ -127,3 +127,8 @@
  #hillCard .bbChallenge #boardCustom{grid-column:2;grid-row:2;width:100%}
  .bbChallenge:has(#boardCustom:not([hidden])) #quickPost{grid-column:3;grid-row:1/3}
 }
+.bbQuick{grid-template-columns:minmax(0,1fr)}
+#hillCard .bbQuick #boardAccount{display:block;width:100%;min-height:42px;overflow:hidden;text-overflow:ellipsis;
+  color:#a8ffeb;border-color:#6ebbae;font:600 16px/1.25 monospace;padding:.4em .52em}
+#boardAccount option:disabled{color:#a2a0bd}
+#accountHelp{display:block;color:#bbf8ff;font-size:.84em;line-height:1.35;overflow-wrap:anywhere;text-align:left}

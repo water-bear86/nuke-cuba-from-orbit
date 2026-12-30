@@ -1,7 +1,7 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
 const Stakes=require('./stakes.js');
-const {check,prove}=require('./transfers.cjs');
+const {check,checkPlayerWallet,prove}=require('./transfers.cjs');
 const {name,start,playPitch,forfeit,summary,TURN,DAY}=require('./rounds.cjs');
 const BOOK='crown-escrow-v2',uid=()=>randomBytes(12).toString('hex');
 const ONLINE=90_000,SESSION=12*60*60*1000;
@@ -104,7 +104,7 @@ function hillView(book,id){
     id:p.id,name:p.name,streak:streak(p.wallet),king:p.wallet===king?.wallet,busy:busy.has(p.wallet)
   })).sort((a,b)=>Number(a.busy)-Number(b.busy)||b.streak-a.streak||a.name.localeCompare(b.name));
   const me=book.online?.[id],session=book.sessions?.[id];
-  const show=r=>({id:r.id,terms:Stakes.terms(r.stake),phase:r.phase,bid:!!r.bid,direct:!!r.target,
+  const show=r=>({id:r.id,terms:Stakes.terms(r.stake),phase:r.phase,bid:!!r.bid,direct:!!r.target,queued:!!r.queued,
     targetName:r.target?.name,names:r.players.map(p=>p.name),expires:r.expires,
     streak:streak(r.players[0].wallet),king:r.players[0].wallet===king?.wallet});
   return {time:at,total,network:'solana:mainnet',terms:Stakes.terms(Stakes.defaultEntry),stakes:{presets:Stakes.presets,min:Stakes.min,max:Stakes.max,step:Stakes.step},king:king&&{id:king.id,name:king.name,mine,since:king.since,
@@ -123,7 +123,7 @@ function view(book,r,id,bank){
   const {seat}=data;
   const funding=r.funding;
   return {...data,terms:Stakes.terms(r.stake),phase:r.phase,bid:!!r.bid,king:book.king?.name,took:r.took,crowned:r.crowned,streak:r.streak,
-    canAccept:invited(book,r,id),direct:!!r.target,targetName:r.target?.name,
+    canAccept:invited(book,r,id),direct:!!r.target,queued:!!r.queued,targetName:r.target?.name,
     signed:!!funding?.sigs[seat],payment:r.deposit,paid:r.paid,refunded:r.refunded,
     escrow:r.escrow,refundAt:r.refundAt,claimPending:!!r.payout,
     canRefund:!!r.deposit&&!r.paid&&!r.refunded&&book.at>=r.refundAt,
@@ -184,15 +184,17 @@ function league(store,bank,clock){
     return book;
   }
   // Never report an opponent's wallet balance to the other seat.
-  async function funded(wallet,stake,host,own){
-    try{return await bank.checkFunds(wallet,stake,host)}
+  async function funded(wallet,stake,host,own,skipShortHost=false){
+    try{await bank.checkFunds(wallet,stake,host);return true}
     catch(e){
+      if(skipShortHost&&host&&!own&&e.status===409)return false;
       if(!own&&e.status===409)check(false,'Opponent no longer has enough SOL. Choose another duel.',409);
       throw e;
     }
   }
-  async function both(players,stake,seat){
-    return Promise.all(players.map((p,j)=>funded(p.wallet,stake,j===0,j===seat)));
+  async function both(players,stake,seat,skipShortHost=false){
+    const [hostReady]=await Promise.all(players.map((p,j)=>funded(p.wallet,stake,j===0,j===seat,skipShortHost)));
+    return hostReady;
   }
   async function request(body,id){
     const received=clock();
@@ -202,17 +204,18 @@ function league(store,bank,clock){
     if(body.cluster!==undefined)check(body.cluster==='mainnet-beta','Mainnet only.');
     let available=!!bank;
     if(action==='board'&&bank){try{await bank.lobbyReady()}catch{available=false}}
+    const lobby=book=>({...hillView(book,id),enabled:available,feeWallet:bank?.house});
     const freshEntry=async now=>({hash:await bank.latest(),sigs:[null,null],checkAt:now+50000});
     check(bank||action==='board'||action==='tick','Mainnet entries are closed.',503);
     if(action==='board'||action==='tick'){
       const current=await store.read(BOOK);
-      if(!current)return {...hillView({...empty(),at:clock()},id),enabled:available};
+      if(!current)return lobby({...empty(),at:clock()});
       check(!bank||current.referee===bank.referee&&current.program===bank.program&&current.houseAddress===bank.house,'Escrow configuration mismatch.',503);
       const now=clock();
       const due=Object.values(current.rooms).some(r=>r.phase==='play'?r.refundAt<=now||r.deadline&&r.deadline<=now:r.phase!=='confirm'&&(!r.deposit||r.paid||r.refunded)&&r.expires<=now);
       let book=due?await change():{...current,at:Math.max(current.at,now)};
       if(action==='tick'&&bank)book=await drain(book);
-      return {...hillView(book,id),enabled:available};
+      return lobby(book);
     }
     if(['presence','heartbeat','offline'].includes(action)){
       const b=await change(async(book,now)=>{
@@ -223,7 +226,7 @@ function league(store,bank,clock){
           return;
         }
         const player=name(body.name),wallet=prove(body.login,id,now);
-        check(![bank.house,bank.referee,bank.program].includes(wallet),'Choose a player wallet.');
+        checkPlayerWallet(wallet,bank);
         await bank.checkFunds(wallet,Stakes.min,false);
         const sessions=book.sessions??={};
         for(const [other,s] of Object.entries(sessions)){
@@ -232,16 +235,39 @@ function league(store,bank,clock){
         sessions[id]={name:player,wallet,until:now+SESSION};
         register(book,id,wallet,player,now);
       });
-      return {...hillView(b,id),enabled:available};
+      return lobby(b);
     }
-    const fresh=['create','bid','challenge'].includes(action),roomId=fresh?uid():code;
-    let offer;
+    const fresh=['create','bid','challenge'].includes(action),proposedId=fresh?uid():code;
+    const queued=action==='create'&&body.match===true;
+    async function join(r,guest,now){
+      if(!await both([r.players[0],guest],r.stake,1,queued)){
+        // A confirmed shortfall invalidates only this unfunded public offer.
+        r.phase='closed';r.expires=now+TURN;
+        return false;
+      }
+      r.players.push(guest);r.phase='sign';r.expires=now+TURN;
+      await bank.prepare(r,now);
+      r.funding=await freshEntry(now);
+      return true;
+    }
+    let offer,roomId;
     let book=await change(async(b,now)=>{
+      // Re-select on every conditional write retry. All queued offers have the same lifetime.
+      roomId=proposedId;
       if(fresh){
         check(Stakes.valid(body.stake),'Choose 0.01 to 5 SOL with up to four decimal places.');
         const {wallet,player}=identity(b,id,body,now);
         freeSeat(b,wallet,id);
-        check(wallet!==bank.house&&wallet!==bank.referee&&wallet!==bank.program,'Choose a player wallet.');
+        checkPlayerWallet(wallet,bank);
+        if(queued){
+          const candidates=Object.values(b.rooms).filter(r=>
+            r.queued===true&&r.phase==='open'&&!r.bid&&!r.target&&r.expires>now&&r.stake===body.stake&&
+            r.players[0].id!==id&&r.players[0].wallet!==wallet&&r.players[0].name!==player
+          ).sort((a,b)=>a.expires-b.expires).slice(0,3);
+          for(const r of candidates){
+            if(await join(r,{name:player,id,wallet},now)){roomId=r.id;return}
+          }
+        }
         if(action==='bid'){
           check(b.king&&body.reign===b.king.id,'That reign ended.',409);
           check(b.king.wallet!==wallet&&b.king.owner!==id,'You hold the seat.');
@@ -259,7 +285,7 @@ function league(store,bank,clock){
         }
         await Promise.all([bank.ready(),funded(wallet,body.stake,true,true)]);
         const bid=action==='bid'?b.king.id:null;
-        b.rooms[roomId]={id:roomId,mode:'sol',phase:'open',bid,target,stake:body.stake,round:0,
+        b.rooms[roomId]={id:roomId,mode:'sol',phase:'open',bid,target,queued,stake:body.stake,round:0,
           expires:now+TURN,players:[{name:player,id,wallet}]};
         return;
       }
@@ -280,16 +306,14 @@ function league(store,bank,clock){
         check(r.phase==='open'&&i===-1,'Seat unavailable.',409);
         check(body.stake===r.stake,'Match the posted stake or refresh the offer.',409);
         const {wallet,player}=identity(b,id,body,now);
-        check(wallet!==r.players[0].wallet&&wallet!==bank.house&&wallet!==bank.referee&&wallet!==bank.program,'Use a different wallet from the host.');
+        checkPlayerWallet(wallet,bank);
+        check(wallet!==r.players[0].wallet,'Use a different wallet from the host.');
         if(r.target)check(r.target.owner===id&&r.target.wallet===wallet,'Only the invited player can accept.',403);
         if(r.bid)check(b.king?.id===r.bid&&b.king.wallet===wallet&&b.king.owner===id,'Only the reigning king can accept.',403);
         freeSeat(b,wallet,id);
         check(player!==r.players[0].name,'Pick a different player name.');
-        const guest={name:player,id,wallet};
-        await both([r.players[0],guest],r.stake,1);
-        r.players.push(guest);r.phase='sign';r.expires=now+TURN;
-        await bank.prepare(r,now);
-        r.funding=await freshEntry(now);return;
+        await join(r,{name:player,id,wallet},now);
+        return;
       }
       check(i!==-1,'You are a spectator.',403);
       if(action==='prepareClaim'){

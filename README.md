@@ -36,7 +36,9 @@ In ranked play the server sends one pitch at a time and scores a swing when it a
 
 PvP opens directly on the Battleboard. **Connect wallet** signs you in and lists you under Rivals for challenges. Sign-in checks your balance without moving SOL. The session lasts up to 12 hours in this browser. **Sign out** ends it immediately. Inactive players disappear after 90 seconds and return when they reopen the board.
 
-Pick an entry and **Post duel** or **Challenge** a rival. Use **Join** for an open match or **Accept** for an invitation at the posted entry. Only the invited player can accept a private offer. Once matched, review the escrow transaction in your wallet. Play starts automatically when both entries are confirmed. If you dismiss the wallet prompt, use **Approve** to retry.
+Use a funded Mainnet player account. The escrow requires two players, a referee and a fee recipient with different addresses. If the wallet only shares the fee account, switch accounts in your wallet. The board lists available accounts and excludes the fee address.
+
+The board starts at 0.01 SOL. **Find match** pairs you with the oldest available player queued at the same stake. If nobody is waiting, your entry appears under Open duels for up to five minutes. You can leave the queue or share the link while you wait. **Challenge** invites a specific rival. Use **Join** for an open match or **Accept** for an invitation at the posted entry. Only the invited player can accept a private offer. Once matched, review the escrow transaction in your wallet. Play starts automatically when both entries are confirmed. If you dismiss the wallet prompt, use **Approve** to retry.
 
 The server checks the host’s Mainnet balance before listing an offer and checks both wallets at acceptance and before funding. Each wallet must cover the stake, a potential claim fee and the rent reserve. Hosts also need the entry network fee. A balance check does not lock funds. Both players must sign to fund the escrow.
 

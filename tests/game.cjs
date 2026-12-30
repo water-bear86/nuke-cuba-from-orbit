@@ -243,7 +243,7 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/KING OF THE HILL/);
  assert.match($('hillCard').textContent,/SOLANA MAINNET/);
  assert.equal($('hillCard').querySelector('.throne .hillBanner').getAttribute('src'),'hill.webp');
- assert.equal($('hillCard').querySelector('.pickLabel').textContent,'Entry 1 SOL');
+ assert.equal($('hillCard').querySelector('.pickLabel').textContent,'Entry 0.01 SOL');
  assert.doesNotMatch($('hillCard').textContent,/house|3%|winner takes|winner receives|1[.]94 SOL/i);
  assert.doesNotMatch($('hillCard').textContent,/hold time|pot|60:00|0[.]44/i);
  assert.doesNotMatch($('hillCard').textContent,/Play 1 SOL|DEVNET/);

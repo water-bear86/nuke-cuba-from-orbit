@@ -79,11 +79,13 @@ class Battleboard {
       '<button type="button" id="quickDisconnect">Sign out</button>':
       '<div class="nameSlot"></div><select id="boardWallet" aria-label="Solana wallet" hidden></select>'+
       '<button type="button" id="quickConnect">Connect wallet</button>';
-    const quick=info.enabled?'<div class="bbQuick"><div class="bbAccess">'+identity+'</div>'+
+    const account=info.session?'':'<select id="boardAccount" aria-label="Player account" hidden></select>'+
+      '<small id="accountHelp" hidden></small>';
+    const quick=info.enabled?'<div class="bbQuick"><div class="bbAccess">'+identity+'</div>'+account+
       '<div class="bbChallenge"><label for="boardStake">Entry <small>3% fee</small></label>'+
       '<select id="boardStake" aria-label="Entry in SOL">'+options+'<option value="custom"'+(custom?' selected':'')+'>Custom</option></select>'+
       '<input id="boardCustom" aria-label="Custom entry in SOL" inputmode="decimal" placeholder="0.01 to 5" autocomplete="off" value="'+Stakes.format(stake)+'"'+(custom?'':' hidden')+'>'+
-      (own.length?'':'<button type="button" id="quickPost">Post duel</button>')+'</div>'+
+      (own.length?'':'<button type="button" id="quickPost">Find match</button>')+'</div>'+
       '<div id="boardStatus" role="status"></div></div>':'';
     return '<div class="battleboard"><img src="hill.webp" class="hillBanner" width="1440" height="480" alt="Umpire Toly with his red Lada above Havana at sunset">'+
       crown+'<div class="bbTop"><span>'+ (info.enabled?'Mainnet':'Entries closed')+
@@ -93,7 +95,7 @@ class Battleboard {
       section('Open duels',open,'bbPublic',r=>offer(r))+
       section('Rivals',rivals,'bbPlayers',rival)+
       (empty?'<div class="bbEmpty"><div aria-hidden="true"><img src="ball.svg" alt="" width="54" height="54"></div>'+
-        '<b>First up!</b><p>'+(info.enabled?'Post a duel or challenge a friend with a link.':'Ranked entries are closed. Free duels are open.')+'</p></div>':'')+
+        '<b>First up!</b><p>'+(info.enabled?'Choose your entry and hit Find match. You can share the invite while you wait.':'Ranked entries are closed. Free duels are open.')+'</p></div>':'')+
       '</div>';
   }
 }

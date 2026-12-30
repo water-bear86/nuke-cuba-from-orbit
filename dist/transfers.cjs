@@ -11,10 +11,17 @@ const Stakes=require('./stakes.js');
 const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const SYSTEM='11111111111111111111111111111111';
 function check(ok,message,status=400){if(!ok)throw Object.assign(new Error(message),{status})}
+const INVALID_WALLET='This address cannot sign as a player. Switch to a funded Mainnet wallet.';
+function checkPlayerWallet(wallet,{house,referee,program}){
+  check(wallet!==house,'This is the fee wallet. Switch to a different funded Mainnet account.');
+  check(wallet!==referee,'This is the referee wallet. Switch to a different funded Mainnet account.');
+  check(wallet!==program&&wallet!==SYSTEM,'This is a program address. Switch to a funded Mainnet wallet.');
+  check(typeof wallet==='string'&&isAddress(wallet)&&!isOffCurveAddress(wallet),INVALID_WALLET);
+}
 function walletKey(wallet){
-  check(typeof wallet==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet),'Connect a Mainnet wallet.');
+  check(typeof wallet==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet),INVALID_WALLET);
   const raw=Buffer.from(bs58.decode(wallet));
-  check(raw.length===32,'Invalid wallet.');
+  check(raw.length===32,INVALID_WALLET);
   return createPublicKey({format:'der',type:'spki',key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),raw])});
 }
 function prove(login,id,now){
@@ -141,8 +148,7 @@ function escrow(request=rpc,key,house,program){
   },10000);
   async function checkFunds(wallet,stake,host){
     check(typeof host==='boolean'&&Stakes.valid(stake),'Invalid entry.');
-    check(typeof wallet==='string'&&isAddress(wallet)&&!isOffCurveAddress(wallet)&&
-      ![SYSTEM,house,referee,program].includes(wallet),'Choose a player wallet.');
+    checkPlayerWallet(wallet,{house,referee,program});
     await mainnet(request);
     const [account,{entry,claim,reserve}]=await Promise.all([
       request('getBalance',[wallet,{commitment:'confirmed'}]),costs()
@@ -208,4 +214,4 @@ function escrow(request=rpc,key,house,program){
   }
   return {referee,program,house,ready,lobbyReady,checkFunds,latest,height,prepare,authorize,advance,offer,claim,entry:r=>encode(deposit(r))};
 }
-module.exports={GENESIS,FEE_ADDRESS,check,prove,escrow,rpc,verifyProgram,derive,encode,compile};
+module.exports={GENESIS,FEE_ADDRESS,check,checkPlayerWallet,prove,escrow,rpc,verifyProgram,derive,encode,compile};

@@ -1,0 +1,128 @@
+'use strict';
+// Full local Battleboard -> API -> escrow quote. There is no send RPC in this fixture.
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const {generateKeyPairSync,sign}=require('node:crypto');
+const {JSDOM}=require('jsdom');
+const {handler,tag}=require('../dist/showdown.cjs');
+const {GENESIS,FEE_ADDRESS}=require('../dist/transfers.cjs');
+const bs58=require('node:module').createRequire(require.resolve('../dist/showdown.cjs'))('bs58').default;
+const read=f=>fs.readFileSync(__dirname+'/../dist/'+f,'utf8');
+const source=['stakes.js','battleboard.js','challenges.js'].map(read).join('\n')+'\nwindow.Lobby=ChallengeLobby;';
+const binary=fs.readFileSync(__dirname+'/../escrow/target/sbpfv3-solana-solana/release/orbital_escrow.so');
+const pair=()=>generateKeyPairSync('ed25519');
+const address=({publicKey}=pair())=>bs58.encode(publicKey.export({type:'spki',format:'der'}).subarray(-32));
+const program=address(),loader=address(),chains=['solana:mainnet'];
+const referee=pair().privateKey.export({type:'pkcs8',format:'der'}).toString('base64');
+const key=pair(),player={address:address(key),chains},fee={address:FEE_ADDRESS,chains};
+function server(){
+  const records=new Map(),balances=[];
+  const store={
+    async read(k){return structuredClone(records.get(k))},
+    async update(k,fn){const value=await fn(await this.read(k));records.set(k,structuredClone(value));return value}
+  };
+  async function rpc(method,[wallet]){
+    switch(method){
+      case 'getGenesisHash':return GENESIS;
+      case 'getAccountInfo':{
+        assert([program,loader].includes(wallet));
+        const executable=wallet===program;
+        const bytes=executable?Buffer.concat([Buffer.from([2,0,0,0]),bs58.decode(loader)]):Buffer.concat([Buffer.alloc(45),binary]);
+        if(!executable)bytes[0]=3;
+        return {value:{executable,owner:'BPFLoaderUpgradeab1e11111111111111111111111',data:[bytes.toString('base64'),'base64']}};
+      }
+      case 'getLatestBlockhash':return {value:{blockhash:address(),lastValidBlockHeight:120}};
+      case 'getFeeForMessage':return {value:10_000};
+      case 'getMinimumBalanceForRentExemption':return 890_880;
+      case 'getBalance':balances.push(wallet);return {value:500_000_000};
+      default:assert.fail('Unexpected RPC '+method);
+    }
+  }
+  return {balances,api:handler(store,rpc,Date.now,referee,FEE_ADDRESS,program)};
+}
+async function queue(scenario){
+  const {window:w}=new JSDOM(read('index.html'),{url:'https://example.org/',runScripts:'outside-only',pretendToBeVisual:true});
+  const {balances,api}=server(),listeners=new Set(),signed=[],calls=[];
+  let accounts=scenario==='multi'?[fee,player]:[fee],approvals=0;
+  const wallet={name:'Local wallet',chains,get accounts(){return accounts},features:{
+    'standard:connect':{connect:async()=>({accounts})},
+    'standard:events':{on(event,listener){assert.equal(event,'change');listeners.add(listener);return ()=>listeners.delete(listener)}},
+    'solana:signMessage':{signMessage:async({account,message})=>{
+      signed.push(account.address);
+      assert.equal(account.address,player.address,'Never request a sign-in from the fee wallet');
+      return [{signature:sign(null,message,key.privateKey),signedMessage:message}];
+    }},
+    'solana:signTransaction':{signTransaction:async()=>{approvals++;throw Error('Unexpected deposit prompt')}}
+  }};
+  w.TextEncoder=TextEncoder;
+  if(scenario==='multi')w.addEventListener('wallet-standard:app-ready',event=>event.detail.register(wallet));
+  w.eval(source);
+  if(scenario==='switch')w.dispatchEvent(new w.CustomEvent('wallet-standard:register-wallet',{detail:api=>api.register(wallet)}));
+  w.fetch=async(url,{method,body,headers})=>{
+    assert.equal(url,'/api/pvp');assert.equal(method,'POST');
+    const request=JSON.parse(body);calls.push(request.action);
+    if(request.action==='create')assert.equal(request.match,true);
+    try{return Response.json(await api(request,tag(headers['X-Player'])))}
+    catch(e){if(!e.status)throw e;return Response.json({error:e.message},{status:e.status})}
+  };
+  const lobby=new w.Lobby(()=>{},()=>{}),card=w.document.getElementById('hillCard');
+  // Await UI event handlers directly so async WebCrypto work has finished before assertions.
+  const run=lobby.run.bind(lobby);
+  let pending;
+  lobby.run=fn=>pending=run(fn);
+  const get=selector=>{const el=card.querySelector(selector);assert(el,selector+' missing: '+card.textContent);return el};
+  const choose=(selector,value)=>{
+    const field=get(selector);field.value=value;assert.equal(field.value,value);
+    field.dispatchEvent(new w.Event('change',{bubbles:true}));
+  };
+  const click=async selector=>{
+    const el=get(selector);assert(!el.disabled,selector+' disabled: '+card.textContent);
+    el.click();await pending;
+  };
+  try{
+    lobby.open();await pending;
+    assert(lobby.info.enabled,card.textContent);
+    assert.equal(get('#boardStake').value,'10000000','Default to the minimum funded entry');
+    if(scenario==='absent'){
+      await click('#quickConnect');
+      assert.match(get('#boardStatus').textContent,/wallet/i);
+      assert.deepEqual(calls,['lobby']);return;
+    }
+    assert.equal(lobby.info.feeWallet,FEE_ADDRESS);
+    if(scenario==='multi'){
+      assert(!get('#boardAccount').hidden,'Expose the wallet account picker');
+      choose('#boardAccount',player.address);
+    }else{
+      if(!get('#quickConnect').disabled)await click('#quickConnect');
+      assert.deepEqual(signed,[]);assert.deepEqual(calls,['lobby']);
+      assert.match(card.textContent,/fee|house|treasury/i);
+      assert(listeners.size,'Subscribe to account changes');
+      accounts=[player];
+      for(const fn of [...listeners])fn({accounts});
+      await new Promise(resolve=>setImmediate(resolve));
+    }
+    await click('#quickConnect');
+    assert.equal(lobby.info.session?.wallet,player.address,card.textContent);
+    choose('#boardStake','1000000000');await click('#quickPost');
+    assert.match(get('#boardStatus').textContent,/Insufficient SOL/);
+    choose('#boardStake','10000000');await click('#quickPost');
+    assert.match(card.textContent,/open duel|searching|queue|waiting/i,card.textContent);
+    const board=await api({action:'lobby'},tag('other'));
+    assert.equal(board.open.length,1);assert.equal(board.open[0].terms.entry,10_000_000);
+    assert.equal(board.open[0].queued,true);
+    assert.deepEqual(signed,[player.address]);assert.equal(approvals,0);
+    assert.deepEqual(balances,[player.address,player.address,player.address]);
+    assert.deepEqual(calls,['lobby','presence','create','create']);
+    const other=pair(),id=tag('other'),time=Date.now();
+    const message=Buffer.from('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+id+'\n'+time);
+    const login={wallet:address(other),time,signature:sign(null,message,other.privateKey).toString('base64')};
+    await api({action:'presence',mode:'sol',name:'RIVAL',login},id);
+    const match=await api({action:'create',mode:'sol',match:true,stake:10_000_000},id);
+    assert.equal(match.phase,'sign');assert.equal(match.id,board.open[0].id);
+    assert.equal(match.seat,1);assert.deepEqual(match.players.map(p=>p.wallet),[player.address,login.wallet]);
+    assert.deepEqual((await api({action:'lobby'},tag('spectator'))).open,[]);
+  }finally{lobby.hide();w.close()}
+}
+(async()=>{
+  await queue('absent');await queue('multi');await queue('switch');
+  console.log('PASS no wallet, account selection, live account change, fee-wallet exclusion, simulated 0.5 SOL balance and public queue');
+})().catch(e=>{console.error(e);process.exitCode=1});
