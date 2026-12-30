@@ -428,6 +428,7 @@ class ChallengeLobby {
         this.show('PRACTICE',`<div class="lineup"><strong>${data.score.feet} FT</strong>
           <p>${data.score.hits} hits · ${data.score.hr} home runs</p></div>`,
           [['Back to hill',()=>this.open(),'play'],['Challenge a friend',()=>this.configure()],['Title screen',this.home]]);
+        if(data.receipt)ReceiptUI.attach(this.card,data.receipt);
       });
     };
     send();
@@ -450,6 +451,17 @@ class ChallengeLobby {
     const data=await this.request('status',{room:id});
     if(this.version===rev)await this.next(data,null,null,true);
   }
+  async claimTrophy(data){
+    const list=this.wallets();
+    const wallet=list.includes(this.preferredWallet)?this.preferredWallet:list[0];
+    if(!wallet)throw Error('Open in a Solana wallet to claim.');
+    const account=await this.connect(wallet);
+    if(!account)throw Error('Connect a Mainnet wallet.');
+    const time=Math.floor(Date.now()+(this.offset||0));
+    const message=new TextEncoder().encode('nukecubafromorbit.com\nClaim free match trophy. No transfer.\n'+data.id+'\n'+account.address+'\n'+time);
+    const [{signature}]=await wallet.features['solana:signMessage'].signMessage({account,message});
+    return this.request('trophy',{room:data.id,time,wallet:account.address,signature:btoa(String.fromCharCode(...signature))});
+  }
   room(data,intent){
     const {id,mode}=data;
     const refundDate=data.refundAt?new Date(data.refundAt).toLocaleString():undefined;
@@ -471,6 +483,11 @@ class ChallengeLobby {
       }
     };
     this.show(plan.title,plan.body,plan.buttons.map(([action,label,style])=>[label,actions[action],style]));
+    if(data.receipt)ReceiptUI.attach(this.card,data.receipt,{
+      digest:data.digest,trophy:data.trophy,pending:data.trophyQueued,
+      refresh:data.digest?()=>this.request('trophyStatus',{digest:data.digest}):undefined,
+      claim:data.canClaimTrophy&&mode==='free'&&data.winner===data.seat?()=>this.claimTrophy(data):undefined
+    });
     const link=this.card.querySelector('input');if(link)link.value=invite;
     const time=this.card.querySelector('time');if(time)time.textContent=this.remaining(plan.end);
     // Never retain a consumed intent, even if the wallet rejects the prompt.

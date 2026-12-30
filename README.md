@@ -72,6 +72,31 @@ node escrow/refund.cjs ESCROW_ADDRESS YOUR_PLAYER_ADDRESS
 
 This builds an unsigned Mainnet transaction from the escrow account itself. Verify the two original recipients, then sign and send the base64 transaction with a compatible wallet before its blockhash expires. The command takes public addresses only. Re-run it for a fresh blockhash. The program allows anyone to trigger this refund after expiry.
 
+## Final Call
+
+Choose **Check result** or **Copy proof** on a new game's final screen. The verifier runs the same Rust scoring code locally. Solo results carry pitch rolls, bat choice and swing times. Practice and 1v1 results carry pitch seeds and accepted inputs. Previous innings must tie. Both players must finish the last inning with unequal scores unless a forfeit is recorded. Partial innings earn no distance.
+
+The game only publishes a duel record once a winner exists. A share link to an archived duel includes its SHA-256 digest. The public transcript includes player names, result, match ID, rounds and any forfeit deadline. Session tokens, private wallet material and live pitch credentials stay out. Solo and practice links carry a local transcript in the URL fragment. Save JSON for a portable copy. Older matches without complete records do not get reconstructed.
+
+To check the scoring without a server, run the following with Node.js from this checkout. Supply the expected digest from the mint or the proof link for an independent comparison.
+
+```sh
+node scripts/check-result.cjs result.json
+node scripts/check-result.cjs result.json EXPECTED_SHA256
+```
+
+A matching result shows that the supplied inputs reproduce the recorded score. It cannot establish who played, server clock accuracy, honest seed selection or a payout. A locally constructed transcript can also be internally consistent. Keep the exact engine version and JSON for future verification.
+
+## Optional winner cNFTs
+
+A separate, disabled-by-default worker uses [Bubblegum V2](https://www.metaplex.com/docs/smart-contracts/bubblegum-v2/mint-cnfts). Each eligible match has one trophy for the winning wallet. A ranked win becomes eligible after the payout finalizes. A free winner can opt in from the winning session by signing a wallet message. Solo games, practice, open offers and refunds do not mint.
+
+The signed mint sets immutable metadata, zero royalties, a unique game card and the 32-byte SHA-256 digest in binary asset data. The digest covers the UTF-8 bytes of `JSON.stringify(receipt)` in the original key order. The linked metadata contains the full receipt, digest and verifier URL. The game archive uses non-expiring private Blob objects served by digest. Its availability depends on the deployment, domain and storage. The on-chain digest is a commitment to the transcript. The chain does not run the replay or verify a Lean proof.
+
+For production, use a private V2 tree and a dedicated funded tree creator or delegate. Set server-only `CNFT_TREE` to its public tree address and `CNFT_ISSUER_KEY` to the dedicated signer's 64-byte keypair encoded in base64. Keep the signer separate from the escrow, house, referee and players. Enable ranked minting with `CNFT_ENABLED=1` only after the public origin serves the metadata endpoints. Set `CNFT_FREE_ENABLED=1` separately to sponsor claims on free games. Free rounds can be automated, so limit the funds in the dedicated issuer and keep that option off until the budget is set. Preview deployments ignore both flags.
+
+Mint fees come from the issuer. Trophy failures do not block escrow settlement. The worker stores a signed transaction before broadcasting and retries only those bytes. If confirmation is ambiguous or the blockhash expires, inspect the stored signature on Mainnet before attempting recovery. There is no automatic replacement transaction. Never delete a trophy record as a retry mechanism.
+
 ## Rust and Lean
 
 The browser and the Vercel referee load the same [Rust engine](rust/src/lib.rs) from [orbital.wasm](dist/orbital.wasm). Rust handles pitches, scoring, bat stats, field movement, replay timing, audio synthesis, queue selection, the crown, match transitions and stake calculations. The [Solana escrow program](escrow/) is a separate Rust build with its existing account format.

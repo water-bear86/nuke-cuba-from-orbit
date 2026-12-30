@@ -2,6 +2,9 @@
   "name": "orbital-baseball",
   "private": true,
   "dependencies": {
+    "@metaplex-foundation/mpl-bubblegum": "6.0.0",
+    "@metaplex-foundation/umi": "1.6.0",
+    "@metaplex-foundation/umi-bundle-defaults": "1.6.0",
     "@solana/addresses": "^8.7.0",
     "@solana/instructions": "^8.7.0",
     "@solana/transaction-messages": "^8.7.0",

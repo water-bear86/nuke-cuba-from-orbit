@@ -23,14 +23,21 @@
     return;
   }
   const app=document.getElementById('game');
-  app.inert=true;
-  async function boot(){
+  async function loadEngine(){
     const response=await fetch('orbital.wasm');
     if(!response.ok)throw Error('Game engine unavailable.');
     const {instance}=await WebAssembly.instantiate(await response.arrayBuffer());
-    window.Orbital=bind(instance);
+    return bind(instance);
+  }
+  if(!app&&document.getElementById('verifier')){
+    window.orbitalReady=loadEngine();
+    return;
+  }
+  app.inert=true;
+  async function boot(){
+    window.Orbital=await loadEngine();
     // Ordered classic scripts share browser lexical bindings. Fetch them in parallel.
-    const bundle=['ballgame','rack','duel','stakes','battleboard','challenges','sound','game'];
+    const bundle=['ballgame','rack','duel','stakes','battleboard','challenges','sound','receipts','game'];
     await Promise.all(bundle.map(name=>new Promise((resolve,reject)=>{
       const tag=document.createElement('script');
       tag.async=false;tag.src=name+'.js';tag.onload=resolve;tag.onerror=reject;

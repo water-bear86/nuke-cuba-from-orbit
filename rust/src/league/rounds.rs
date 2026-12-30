@@ -23,6 +23,15 @@ pub(super) fn start(room: &mut V, now: u64, seed: &V) -> Outcome<()> {
     if room["round"].is_null() {
         room["round"] = 0.into();
     }
+    // Start the log only at the first pitch of a new game. Pre-upgrade rooms
+    // without a complete history can finish but cannot issue a receipt.
+    let round = number(&room["round"]);
+    if round == 0 {
+        room["played"] = json!([]);
+    }
+    if let Some(log) = room.get_mut("played").and_then(V::as_array_mut) {
+        log.push(json!({"seed":seed, "inputs":[null,null]}));
+    }
     room["deadline"] = V::Null;
     let ranked = room["mode"] == "sol";
     for player in room["players"]
@@ -64,6 +73,11 @@ pub(super) fn submit(room: &mut V, i: usize, body: &V, now: u64, seed: &V) -> Ou
     }
     let began = number(&p["start"]);
     let result = score(&room["seed"], &body["inputs"], began, now, current > 0)?;
+    // Only after the scorer accepted the round. Stale or retried submissions
+    // have already returned and cannot overwrite an earlier seat's log.
+    if let Some(entry) = room["played"].get_mut(current as usize) {
+        entry["inputs"][i] = body["inputs"].clone();
+    }
     let players = &mut room["players"];
     add(&mut players[i]["score"], &result);
     players[i]["ready"] = true.into();
@@ -166,7 +180,36 @@ pub(super) fn forfeit(room: &mut V, now: u64) {
         room["winner"] = i.into();
         room["forfeit"] = true.into();
         room["ended"] = room["deadline"].clone();
+        // An unfinished ranked inning has pitches but earns no points.
+        let other = 1 - i;
+        let round = number(&room["round"]) as usize;
+        if !array(&room["players"][other]["shots"]).is_empty() && room["played"].is_array() {
+            room["played"][round]["inputs"][other] = room["players"][other]["shots"].clone();
+        }
     }
+}
+
+fn receipt(room: &V) -> Option<V> {
+    let winner = room["winner"].as_u64().filter(|&n| n <= 1)?;
+    let log = room["played"].as_array()?;
+    if log.len() as u64 != number(&room["round"]) + 1 || array(&room["players"]).len() != 2 {
+        return None;
+    }
+    // Keep the shareable record independent of the private match, wallet,
+    // escrow, and live pitch objects even when those acquire new fields.
+    let players: Vec<_> = array(&room["players"])
+        .iter()
+        .map(|p| json!({"name":p["name"],"score":copy_keys(&p["score"], &["feet","hr","hits"])}))
+        .collect();
+    let forfeit = if room["forfeit"] == true {
+        copy_keys(room, &["deadline", "ended"])
+    } else {
+        V::Null
+    };
+    Some(
+        json!({"v":1,"mode":room["mode"],"id":room["id"],"players":players,
+        "rounds":log,"winner":winner,"forfeit":forfeit}),
+    )
 }
 
 pub(super) fn summary(room: &V, id: &V, now: u64) -> Outcome {
@@ -203,6 +246,9 @@ pub(super) fn summary(room: &V, id: &V, now: u64) -> Outcome {
         }
     }
     out["players"] = V::Array(public);
+    if let Some(record) = receipt(room) {
+        out["receipt"] = record;
+    }
     Ok(out)
 }
 
@@ -229,6 +275,8 @@ pub(super) fn free(a: V) -> Outcome {
                     now,
                     false,
                 )?;
+                player["receipt"] = json!({"v":1,"mode":"practice","seed":player["seed"],
+                    "inputs":body["inputs"],"score":player["score"]});
             }
             return Ok(player);
         }
@@ -293,4 +341,105 @@ pub(super) fn free(a: V) -> Outcome {
         }
     }
     Ok(room)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn duel(mode: &str) -> V {
+        let mut room = json!({"mode":mode,"id":"0123456789abcdef01234567","players":[
+            {"name":"ALICE","id":"private-session-1","wallet":"private-wallet-1"},
+            {"name":"BOB","id":"private-session-2","wallet":"private-wallet-2"}
+        ],"deposit":"private-transaction"});
+        start(&mut room, 0, &json!(111)).unwrap();
+        room
+    }
+
+    #[test]
+    fn receipt_tracks_overtime_and_never_reveals_live_inputs() {
+        let mut room = duel("free");
+        let blank = json!([null, null, null, null, null, null]);
+        let tied = json!({"inputs":blank});
+        submit(&mut room, 0, &tied, 11_000, &json!(22)).unwrap();
+        submit(&mut room, 1, &tied, 11_000, &json!(33)).unwrap();
+        assert_eq!(room["round"], 1);
+        let ms = (game::duel_pitch(33, 0)["duration"].as_f64().unwrap() * 1000.).round() as u64;
+        let winner = json!({"round":1,"inputs":[[ms,"left"]]});
+        submit(&mut room, 1, &winner, 13_000, &json!(44)).unwrap();
+        for viewer in ["private-session-1", "private-session-2", "spectator"] {
+            let public = summary(&room, &json!(viewer), 13_000).unwrap();
+            assert!(public.get("played").is_none());
+            assert!(public.get("receipt").is_none());
+        }
+        let loser = json!({"round":1,"inputs":[null]});
+        submit(&mut room, 1, &loser, 13_000, &json!(55)).unwrap();
+        submit(&mut room, 0, &loser, 13_000, &json!(66)).unwrap();
+        let spectator = summary(&room, &json!("spectator"), 14_000).unwrap();
+        let record = &spectator["receipt"];
+        assert_eq!(
+            *record,
+            json!({"v":1,"id":room["id"],"mode":"free",
+            "players":[{"name":"ALICE","score":zero()},
+                       {"name":"BOB","score":game::score(33,&winner["inputs"],true).unwrap()}],
+            "rounds":[{"seed":111,"inputs":[blank,blank]},
+                      {"seed":33,"inputs":[[null],winner["inputs"]]}],
+            "winner":1,"forfeit":null})
+        );
+        assert_eq!(
+            *record,
+            summary(&room, &json!("private-session-1"), 15_000).unwrap()["receipt"]
+        );
+        remove(&mut room, "played");
+        assert!(summary(&room, &json!("spectator"), 16_000)
+            .unwrap()
+            .get("receipt")
+            .is_none());
+    }
+
+    #[test]
+    fn ranked_receipt_distinguishes_unfinished_and_scored_innings() {
+        let mut room = duel("sol");
+        let mut now = 0;
+        for (seat, count) in [(0, 1), (1, 6)] {
+            for index in 0..count {
+                let id = format!("private-pitch-{seat}-{index}");
+                let request =
+                    json!({"body":{"action":"pitch","round":0,"index":index},"pitchId":id});
+                pitch(&mut room, seat, &request, now).unwrap();
+                now += 3_700;
+                let swing = json!({"body":{"action":"swing","round":0,"index":index,
+                    "move":"right","pitchId":id},"received":now});
+                pitch(&mut room, seat, &swing, now).unwrap();
+            }
+        }
+        let limit = now + TURN;
+        forfeit(&mut room, limit - 1);
+        assert!(receipt(&room).is_none());
+        forfeit(&mut room, limit + 1);
+        let record = receipt(&room).unwrap();
+        assert_eq!(record["winner"], 1);
+        assert_eq!(record["forfeit"], json!({"deadline":limit,"ended":limit}));
+        assert_eq!(record["rounds"][0]["inputs"][0], json!([[1600, "right"]]));
+        assert_eq!(record["players"][0]["score"], zero());
+        assert_eq!(
+            record["rounds"][0]["inputs"][1],
+            json!(vec![json!([1600, "right"]); 6])
+        );
+        assert!(!record.to_string().contains("private-"));
+    }
+
+    #[test]
+    fn retry_cannot_replace_a_scored_practice_receipt() {
+        let blank = json!([null, null, null, null, null, null]);
+        let mut a = json!({"now":11_000,"body":{"action":"climb","attempt":"0123456789abcdef","inputs":blank},
+            "current":{"seed":99,"start":0,"id":"secret"}});
+        a["current"] = free(a.clone()).unwrap();
+        a["body"]["inputs"][0] = json!([1600, ""]);
+        let player = free(a).unwrap();
+        assert_eq!(
+            player["receipt"],
+            json!({"v":1,"mode":"practice","seed":99,"inputs":blank,"score":zero()})
+        );
+    }
 }

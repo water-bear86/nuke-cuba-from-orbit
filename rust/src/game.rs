@@ -1,8 +1,10 @@
 //! One baseball engine for the browser and referee. The referee rebuilds every
 //! pitch from a seed and only accepts a timestamp and a swing direction.
+mod solo_receipt;
 use crate::rules::pitches;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+pub use solo_receipt::verify_solo;
 
 pub const PITCHES_PER_ROUND: usize = pitches(0);
 
@@ -253,6 +255,9 @@ fn swing(p: &Pitch, input: &Value) -> Result<Option<Flight>, String> {
         .as_f64()
         .filter(|ms| ms.fract() == 0. && (0.0..=2000.).contains(ms))
         .ok_or("Bad swing")?;
+    if !values[1].is_string() {
+        return Err("Bad swing".into());
+    }
     let movement: Move = serde_json::from_value(values[1].clone()).map_err(|_| "Bad swing")?;
     let delta = ms / 1000. - p.duration;
     Ok((delta.abs() <= p.window).then(|| drive(p, delta, movement, 0)))

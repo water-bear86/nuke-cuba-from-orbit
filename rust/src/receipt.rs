@@ -1,0 +1,145 @@
+//! Re-score an exported transcript. No storage or network access. The source
+//! of the transcript (local, league, or token) is a separate question.
+use crate::{game, rules};
+use serde_json::{json, Value as V};
+
+type Check<T> = Result<T, String>;
+fn exact(v: &V, keys: &[&str]) -> Check<()> {
+    if v.as_object().map(|m| m.len()) != Some(keys.len())
+        || keys.iter().any(|k| v.get(*k).is_none())
+    {
+        return Err("Unexpected result fields.".into());
+    }
+    Ok(())
+}
+fn seed(v: &V) -> Check<u32> {
+    v.as_u64()
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| "Invalid pitch seed.".into())
+}
+
+// Each pair is the incremental distance, or None for an incomplete seat.
+// At every legal continuation, both cumulative scores are equal.
+pub fn decide(history: &[[Option<u64>; 2]]) -> Option<usize> {
+    let (last, earlier) = history.split_last()?;
+    if !earlier
+        .iter()
+        .all(|pair| matches!(pair,[Some(a),Some(b)] if a==b))
+    {
+        return None;
+    }
+    match *last {
+        [Some(a), Some(b)] if a != b => Some(rules::round(a, b)),
+        [Some(_), None] => Some(0),
+        [None, Some(_)] => Some(1),
+        _ => None,
+    }
+}
+fn replay_duel(r: &V) -> Check<V> {
+    exact(
+        r,
+        &["v", "mode", "id", "players", "rounds", "winner", "forfeit"],
+    )?;
+    let id = r["id"].as_str().unwrap_or("");
+    if id.len() != 24
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err("Invalid match ID.".into());
+    }
+    let players = r["players"]
+        .as_array()
+        .filter(|p| p.len() == 2)
+        .ok_or("Missing players.")?;
+    for p in players {
+        exact(p, &["name", "score"])?;
+        let name = p["name"].as_str().unwrap_or("");
+        if !(2..=12).contains(&name.len())
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        {
+            return Err("Invalid player name.".into());
+        }
+    }
+    let rounds = r["rounds"]
+        .as_array()
+        .filter(|v| !v.is_empty())
+        .ok_or("No rounds.")?;
+    let forfeit = !r["forfeit"].is_null();
+    if forfeit {
+        let f = &r["forfeit"];
+        exact(f, &["deadline", "ended"])?;
+        if f["deadline"]
+            .as_u64()
+            .is_none_or(|n| n == 0 || n > 9_007_199_254_740_991)
+            || f["deadline"] != f["ended"]
+        {
+            return Err("Invalid forfeit deadline.".into());
+        }
+    }
+    let mut totals = [
+        json!({"feet":0,"hits":0,"hr":0}),
+        json!({"feet":0,"hits":0,"hr":0}),
+    ];
+    let mut history = Vec::with_capacity(rounds.len());
+    for (n, round) in rounds.iter().enumerate() {
+        exact(round, &["seed", "inputs"])?;
+        let seed = seed(&round["seed"])?;
+        let inputs = round["inputs"]
+            .as_array()
+            .filter(|v| v.len() == 2)
+            .ok_or("Missing seat.")?;
+        let mut feet = [None; 2];
+        let count = rules::pitches(n as u64);
+        for (i, turn) in inputs.iter().enumerate() {
+            if turn.is_null() {
+                continue;
+            }
+            let shots = turn.as_array().ok_or("Invalid inputs.")?;
+            if r["mode"] == "sol" && !shots.is_empty() && shots.len() < count {
+                // A partial last turn must be valid, but does not score.
+                let mut padded = shots.clone();
+                padded.resize(count, V::Null);
+                game::score(seed, &V::Array(padded), n > 0)?;
+                continue;
+            }
+            let score = game::score(seed, turn, n > 0)?;
+            for key in ["feet", "hr", "hits"] {
+                let value = totals[i][key].as_u64().unwrap() + score[key].as_u64().unwrap();
+                totals[i][key] = value.into();
+            }
+            feet[i] = score["feet"].as_u64();
+        }
+        history.push(feet);
+    }
+    let winner = decide(&history).ok_or("Illegal overtime or unfinished match.")?;
+    if forfeit != history.last().unwrap().contains(&None) || r["winner"] != winner {
+        return Err("Winner or forfeit does not match the innings.".into());
+    }
+    for i in 0..2 {
+        if totals[i] != players[i]["score"] {
+            return Err("Player score does not match the swings.".into());
+        }
+    }
+    Ok(json!({"mode":r["mode"],"winner":winner,"score":totals,"history":history,"forfeit":forfeit}))
+}
+pub fn verify(r: &V) -> Check<V> {
+    if r["v"] != 1 {
+        return Err("Unsupported game record.".into());
+    }
+    match r["mode"].as_str() {
+        Some("free" | "sol") => replay_duel(r),
+        Some("practice") => {
+            exact(r, &["v", "mode", "seed", "inputs", "score"])?;
+            let score = game::score(seed(&r["seed"])?, &r["inputs"], false)?;
+            if r["score"] != score {
+                return Err("Practice score does not match.".into());
+            }
+            Ok(json!({"mode":"practice","score":score}))
+        }
+        Some("solo") => Ok(json!({"mode":"solo","score":game::verify_solo(r)?})),
+        _ => Err("Unknown game type.".into()),
+    }
+}

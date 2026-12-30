@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07052f">
+<meta name="referrer" content="no-referrer">
+<title>Check result | Nuke Cuba From Orbit</title>
+<link rel="icon" href="ball.svg">
+<link rel="preload" href="orbital.wasm" as="fetch" crossorigin>
+<link rel="stylesheet" href="verify.css">
+</head>
+<body>
+<main id="verifier">
+  <header>
+    <a href="/" class="brand"><img src="ball.svg" width="24" height="24" alt="">Nuke Cuba From Orbit</a>
+    <a href="/" class="play">Play ball</a>
+  </header>
+  <h1>FINAL CALL</h1>
+  <article aria-label="Game result" data-state="empty">
+    <div class="strip"><span id="source">Game proof</span><span id="mode"></span></div>
+    <div id="ruling" role="status" aria-live="polite" aria-atomic="true">
+      <h2 id="verdict">Check a result</h2>
+      <p id="message">Open a proof link or load a saved game record.</p>
+    </div>
+    <section id="scoreboard" hidden>
+      <a id="cardLink" hidden target="_blank" rel="noopener noreferrer"><img id="card" width="208" height="208" alt="Match trophy"></a>
+      <h3 id="outcome"></h3>
+      <div id="scores"></div>
+      <p id="scope">This checks scoring from the recorded inputs. It cannot confirm who played, when they swung or whether a payout occurred.</p>
+      <div class="digest"><label for="hash">SHA-256</label><output id="hash"></output></div>
+    </section>
+    <div class="actions">
+      <a hidden id="metadata" class="play" target="_blank" rel="noopener noreferrer">Trophy metadata</a>
+      <button id="save" type="button" hidden>Download JSON</button>
+      <button id="open" type="button" aria-describedby="uploadNote">Open JSON</button>
+      <input type="file" id="file" accept=".json,application/json" hidden aria-label="Select game proof">
+    </div>
+    <p id="uploadNote">Files up to 2 MiB stay on your device.</p>
+  </article>
+  <noscript>Enable JavaScript to check the game record.</noscript>
+</main>
+<script src="orbital.js"></script>
+<script src="verify.js"></script>
+</body>
+</html>

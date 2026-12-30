@@ -1,0 +1,84 @@
+'use strict';
+// Server only. This signer pays for one Bubblegum mint, never for escrow.
+// Umi builds and signs locally. Every network request goes through the host RPC.
+const {createUmi}=require('@metaplex-foundation/umi-bundle-defaults');
+const {keypairIdentity,publicKey,none,some}=require('@metaplex-foundation/umi');
+const {mplBubblegum,mintV2,findTreeConfigPda,getTreeConfigAccountDataSerializer,
+  MPL_BUBBLEGUM_PROGRAM_ID,Version,AssetDataSchema}=require('@metaplex-foundation/mpl-bubblegum');
+const bs58=require('bs58').default;
+const {GENESIS}=require('./transfers.cjs');
+
+function ensure(ok,message){
+  if(!ok)throw Error(message);
+}
+
+function issuer({tree,secret,rpc}){
+  const umi=createUmi('https://rpc.invalid').use(mplBubblegum());
+  const merkleTree=publicKey(tree);
+  const [config]=findTreeConfigPda(umi,{merkleTree});
+  const key=Buffer.from(secret,'base64');
+  ensure(key.length===64&&key.toString('base64')===secret,'Invalid trophy issuer key.');
+  umi.use(keypairIdentity(umi.eddsa.createKeypairFromSecretKey(new Uint8Array(key))));
+  const address=umi.identity.publicKey;
+  async function mainnet(){
+    ensure(await rpc('getGenesisHash',[])===GENESIS,'Mainnet identity check failed.');
+  }
+  async function checkTree(){
+    const {value}=await rpc('getAccountInfo',[config,{encoding:'base64',commitment:'finalized'}]);
+    ensure(value?.owner===MPL_BUBBLEGUM_PROGRAM_ID&&!value.executable&&value.data?.[1]==='base64',
+      'Missing Bubblegum tree configuration.');
+    const bytes=Buffer.from(value.data[0],'base64');
+    const [entry]=getTreeConfigAccountDataSerializer().deserialize(bytes);
+    // Kinobi deserializes the discriminator as ordinary data, so check it here.
+    ensure(Buffer.from(entry.discriminator).equals(Buffer.from([122,245,175,248,171,34,0,207]))&&
+      entry.version===Version.V2&&!entry.isPublic,'Expected a private Bubblegum V2 tree.');
+    ensure([entry.treeCreator,entry.treeDelegate].includes(address),'Unauthorized trophy issuer.');
+    ensure(entry.numMinted<entry.totalMintCapacity,'Trophy tree is full.');
+  }
+  async function prepare({owner,uri,name,digest}){
+    const leafOwner=publicKey(owner);
+    ensure(typeof digest==='string'&&/^[0-9a-f]{64}$/i.test(digest),'Invalid receipt digest.');
+    ensure(typeof name==='string'&&name.trim()&&Buffer.byteLength(name)<=32,'Invalid trophy name.');
+    ensure(typeof uri==='string'&&Buffer.byteLength(uri)<=200&&URL.canParse(uri)&&
+      new URL(uri).protocol==='https:','Invalid metadata URI.');
+    await mainnet();
+    await checkTree();
+    const {value}=await rpc('getLatestBlockhash',[{commitment:'finalized'}]);
+    const tx=await mintV2(umi,{
+      merkleTree,leafOwner,leafDelegate:leafOwner,treeCreatorOrDelegate:umi.identity,
+      metadata:{name,uri,sellerFeeBasisPoints:0,isMutable:false,collection:none(),
+        creators:[{address,verified:true,share:100}]},
+      assetData:some(new Uint8Array(Buffer.from(digest,'hex'))),
+      assetDataSchema:some(AssetDataSchema.Binary)
+    }).addRemainingAccounts({signer:umi.identity,isWritable:false})
+      .setBlockhash(value.blockhash).buildAndSign(umi);
+    return {wire:Buffer.from(umi.transactions.serialize(tx)).toString('base64'),
+      signature:bs58.encode(tx.signatures[0])};
+  }
+  async function send({wire,signature}){
+    // Retrying a persisted mint must never change its blockhash or resign it.
+    const bytes=Buffer.from(wire,'base64');
+    ensure(bytes.length<=1232&&bytes.toString('base64')===wire,'Invalid mint bytes.');
+    const tx=umi.transactions.deserialize(new Uint8Array(bytes));
+    const {accounts,instructions}=tx.message;
+    const [ix]=instructions;
+    ensure(tx.signatures.length===1&&accounts[0]===address&&instructions.length===1&&
+      accounts[ix.programIndex]===MPL_BUBBLEGUM_PROGRAM_ID&&accounts[ix.accountIndexes[0]]===config&&
+      accounts[ix.accountIndexes[6]]===merkleTree&&bs58.encode(tx.signatures[0])===signature&&
+      bytes.equals(Buffer.from(umi.transactions.serialize(tx)))&&
+      umi.eddsa.verify(tx.serializedMessage,tx.signatures[0],address),'Mint signature or message mismatch.');
+    await mainnet();
+    const result=await rpc('sendTransaction',[wire,{encoding:'base64',preflightCommitment:'confirmed',maxRetries:3}]);
+    ensure(result===signature,'Unexpected mint transaction signature.');
+    return result;
+  }
+  async function status(signature){
+    await mainnet();
+    const result=await rpc('getSignatureStatuses',[[signature],{searchTransactionHistory:true}]);
+    const tx=result?.value?.[0];
+    if(tx?.confirmationStatus!=='finalized'||tx.err===undefined)return 'pending';
+    return tx.err===null?'confirmed':'failed';
+  }
+  return {address,prepare,send,status};
+}
+module.exports={issuer};

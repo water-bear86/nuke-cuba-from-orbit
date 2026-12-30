@@ -228,12 +228,13 @@ function swing(){
   const time=match?ms/1000:elapsed;
   const decision=core.swing_window(time,pitch.duration,pitch.window,pitch.warm,pitch.wide);
   if(decision<0)return;
+  const move=stance();
+  if(!match)game.recordSwing(time,move);
   arm();swung=clock;
   if(!decision){
     missed=true;pitch.missAt=elapsed;sound.swing();
     $('prompt').textContent=pitch.wide?'Chased it!':'Too early!';return;
   }
-  const move=stance();
   contact(match?game.swing(pitch,ms,move):game.drive(pitch,time-pitch.duration,move),move);
 }
 function contact(flight,move){
@@ -1098,6 +1099,7 @@ function finish(){
   modal(record?'New personal best':'Final score',game.won?'WALK-OFF!':'GAME OVER',`<div class="total">FUDEL ${game.runs} : 3 TREMP</div>
    <p>${game.won?'The cigar stays lit.':'Tremp wins in a suit.'}</p><p>${game.hits} ${game.hits===1?'hit':'hits'} &nbsp; / &nbsp; ${game.homers} HR &nbsp; / &nbsp; ${game.pitches} pitches<br><em>${pad(game.points)} PTS</em></p><p><b>${reward}</b></p>`,
    'Play again',chooseBat,'Copy score',share,true);
+  if(typeof ReceiptUI!=='undefined')ReceiptUI.attach($('copy'),game.receipt());
 }
 async function share(){
   const msg='Toly Presents: Nuke Cuba From Orbit\nFudel '+game.runs+', Tremp 3. '+game.homers+' HR. '+game.points+' pts. '+location.origin+'/';
@@ -1164,7 +1166,7 @@ document.addEventListener('keydown',e=>{
     else if(document.activeElement.tagName!=='BUTTON'&&state==='home'){e.preventDefault();chooseBat()}
   }
   if(e.key==='Tab'&&!$('shade').hidden){
-    const buttons=[...$('dialog').querySelectorAll('button:not([hidden]), #level:not([hidden]) input')];
+    const buttons=[...$('dialog').querySelectorAll('button:not([hidden]), #level:not([hidden]) input, #copy a[href]')];
     e.preventDefault();buttons[(buttons.indexOf(document.activeElement)+(e.shiftKey?-1:1)+buttons.length)%buttons.length].focus();
   }
 });

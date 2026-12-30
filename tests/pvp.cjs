@@ -12,6 +12,7 @@ const Stakes=require('../dist/stakes.js');
 const {entry:ENTRY,prize:PRIZE,house:HOUSE}=Stakes.terms(1_000_000_000);
 const {GENESIS,FEE_ADDRESS,escrow,compile,encode}=require('../dist/transfers.cjs');
 const Duel=require('../dist/duel.js');
+const verify=result=>require('../dist/orbital.js').call('receipt.verify',result.receipt);
 const accounts=new Map(),vm=new LiteSVM(),records=new Map();
 function account(id){
  if(!accounts.has(id)){
@@ -255,6 +256,7 @@ async function duel(a,b,winner,bid,stake){
    assert.equal(b.round,retry.round);
    ot=b;
  }
+ assert.equal(verify(ot).history.length,23);assert.equal(verify(ot).winner,1);
  assert.equal(ot.winner,1);assert.equal(ot.players[1].score.feet,1425);
  assert.equal((await board()).king,null);
  console.log('PASS 22 consecutive extra innings, stale submissions, spectators and free play isolation');
@@ -310,13 +312,15 @@ async function duel(a,b,winner,bid,stake){
  offline=false;await tick();await tick();await tick();
  assert.equal(balance('Velvet'),beforePayout+PRIZE-10000);
  assert.equal((await board()).king.name,'ACE');assert.equal(book().total,6);
- assert.equal((await call('Velvet','status',arg)).winner,1);
+ const settled=await call('Velvet','status',arg);
+ assert.equal(settled.winner,1);assert.equal(verify(settled).winner,1);
  console.log('PASS funded sudden death, one buy-in and one payout');
  const delayed=await fund('Jack','Rose',null,123400000),submission={mode:'sol',room:delayed.id,inputs:Array(6).fill(null)};
  now+=28000;await atBat('Jack',delayed.id,0,0);await atBat('Rose',delayed.id,0,0);
  now+=20000;await atBat('Rose',delayed.id,1,0);
  now+=299999;assert.equal((await call('Jack','status',submission)).winner,undefined);
  now++;await tick();const ended=await call('Jack','status',submission);
+ assert(verify(ended).forfeit);assert.equal(verify(ended).winner,1);
  assert(ended.forfeit);assert.equal(ended.winner,1);
  assert.equal((await call('Jack','swing',{...submission,round:1,index:0})).winner,1);
  assert.equal((await board()).total,7);

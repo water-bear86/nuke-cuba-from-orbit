@@ -8,6 +8,7 @@ pub mod field;
 pub mod game;
 pub mod league;
 pub mod pixels;
+pub mod receipt;
 pub mod rooms;
 pub mod rules;
 use serde_json::{json, Value};
@@ -17,6 +18,7 @@ fn dispatch(action: &str, input: Value) -> Result<Value, String> {
         Some("board") => board_ui::dispatch(action, input),
         Some("field") => field::dispatch(action, input),
         Some("rooms") => rooms::dispatch(action, input),
+        Some("receipt") if action == "receipt.verify" => receipt::verify(&input),
         Some("rules") => rules::dispatch(action, input),
         Some("audio") => audio::dispatch(action, input),
         Some("bats") => bats::dispatch(action, input),

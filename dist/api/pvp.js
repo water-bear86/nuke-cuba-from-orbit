@@ -2,6 +2,7 @@
 const {get,put,BlobPreconditionFailedError}=require('@vercel/blob');
 const {handler,tag,check}=require('../showdown.cjs');
 const {BOOK}=require('../crown.cjs');
+const {configuration,results}=require('../results.cjs');
 const prefix=process.env.VERCEL_ENV==='production'?'pvp/v2/':'pvp/preview-v2/';
 const filename=key=>prefix+key+'.json';
 async function load(key){
@@ -10,11 +11,11 @@ async function load(key){
   return {data:await new Response(result.stream).json(),etag:result.blob.etag};
 }
 const write=(key,data,etag)=>put(filename(key),JSON.stringify(data),{
-  access:'private',contentType:'application/json',addRandomSuffix:false,...(key===BOOK?{}:{ttlDays:3}),
+  access:'private',contentType:'application/json',addRandomSuffix:false,...(key===BOOK||/^(proof|trophy)-/.test(key)?{}:{ttlDays:3}),
   ...(etag?{allowOverwrite:true,ifMatch:etag}:{allowOverwrite:false})
 });
 const production=process.env.VERCEL_ENV==='production';
-const run=handler({
+const store={
   create:write,
   async read(key){return (await load(key)).data},
   async update(key,fn){
@@ -31,13 +32,19 @@ const run=handler({
     }
     check(false,'Someone else just finished. Retry.',409);
   }
-},undefined,Date.now,production?process.env.PVP_REFEREE_KEY:undefined,production?process.env.PVP_HOUSE_ADDRESS:undefined,production?process.env.PVP_ESCROW_PROGRAM:undefined);
+};
+let config;
+try{config=configuration()}catch{console.error('Trophy configuration invalid. Minting disabled.')}
+const proofs=results(store,config);
+const run=handler(store,undefined,Date.now,production?process.env.PVP_REFEREE_KEY:undefined,production?process.env.PVP_HOUSE_ADDRESS:undefined,production?process.env.PVP_ESCROW_PROGRAM:undefined);
 module.exports=async function pvp(req,res){
   res.setHeader('Cache-Control','private, no-store');
   try{
     if(req.method==='GET'){
+      if(['proof','metadata','card'].some(k=>Object.hasOwn(req.query||{},k)))return await proofs.serve(req.query,res);
       check(process.env.CRON_SECRET&&req.headers.authorization==='Bearer '+process.env.CRON_SECRET,'Private route.',401);
       const hill=await run({action:'tick'},'cron');
+      try{await proofs.settle()}catch{console.warn('Trophy processing deferred')}
       console.info('Match settlements checked',hill.enabled?'Mainnet':'entries closed');
       return res.status(200).json({ok:true});
     }
@@ -49,7 +56,10 @@ module.exports=async function pvp(req,res){
     const body=req.body;
     check(body&&typeof body==='object'&&JSON.stringify(body).length<=3500,'Invalid request.');
     check(body.action!=='tick','Private route.',403);
-    res.status(200).json(await run(body,tag(token)));
+    const id=tag(token);
+    if(body.action==='trophy')return res.status(200).json(await proofs.claim(body,id,Date.now()));
+    if(body.action==='trophyStatus')return res.status(200).json(await proofs.refresh(body.digest));
+    res.status(200).json(await proofs.present(await run(body,id)));
   }catch(e){
     if(!e.status)console.error('PvP request failed',e.name,e.code||'');
     res.status(e.status||503).json({error:e.status?e.message:'Server busy. Please retry.'});

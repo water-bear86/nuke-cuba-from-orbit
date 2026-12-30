@@ -27,7 +27,7 @@ function handler(store,rpc=mainnet,clock=Date.now,key,house,program){
     if(action==='climb'){
       check(typeof body.attempt==='string'&&/^[a-f0-9]{16}$/.test(body.attempt),'Invalid practice round.');
       const player=await store.update('practice-'+id+'-'+body.attempt,current=>free(current));
-      return {score:player.score};
+      return {score:player.score,...(player.receipt?{receipt:player.receipt}:{})};
     }
     if(action==='create'){
       const room=free(null,{uid:token(12)});

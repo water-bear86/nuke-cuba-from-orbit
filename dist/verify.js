@@ -1,0 +1,152 @@
+'use strict';
+(() => {
+  const $=id=>document.getElementById(id);
+  const panel=document.querySelector('#verifier article');
+  const engine=window.orbitalReady.catch(()=>null);
+  const limit=2*1024*1024;
+  const number=n=>n.toLocaleString('en-US');
+  const modes={free:'Free duel',sol:'Ranked duel',solo:'Solo',practice:'Practice'};
+  const encoder=new TextEncoder();
+  const decoder=new TextDecoder('utf-8',{fatal:true});
+  class Notice extends Error {}
+  let revision=0;
+
+  function element(parent,tag,text){
+    const el=document.createElement(tag);
+    if(text!==undefined)el.textContent=text;
+    parent.append(el);
+    return el;
+  }
+  function ruling(state,title,message){
+    panel.dataset.state=state;
+    $('verdict').textContent=title;
+    $('message').textContent=message;
+  }
+  function statistics(values){
+    const list=element($('scores'),'dl');
+    for(const [label,value] of values){
+      const item=element(list,'div');
+      element(item,'dt',label);
+      element(item,'dd',number(value));
+    }
+  }
+  function duel(record,result){
+    const {history,winner,score,forfeit}=result;
+    const names=record.players.map(p=>p.name);
+    $('outcome').textContent=names[winner]+(forfeit?' wins by forfeit':' wins');
+    const table=element($('scores'),'table');
+    table.setAttribute('aria-label','Uncaught distance by inning in feet');
+    const head=element(element(table,'thead'),'tr');
+    for(const text of ['Inning',...names])element(head,'th',text).scope='col';
+    const row=(section,name,values)=>{
+      const tr=element(section,'tr');
+      element(tr,'th',name).scope='row';
+      for(const n of values)element(tr,'td',n===null?'DNF':number(n)+' ft');
+    };
+    const body=element(table,'tbody');
+    history.forEach((feet,i)=>row(body,i?'Extra '+i:'Opening',feet));
+    row(element(table,'tfoot'),'Total',score.map(s=>s.feet));
+    if(history.length>4){
+      $('scores').tabIndex=0;
+      $('scores').setAttribute('aria-label','Scrollable inning scores');
+    }
+  }
+  function display(record,result,hash,bytes,archive){
+    const {mode,score}=result;
+    $('mode').textContent=modes[mode];
+    $('hash').textContent=hash;
+    if(mode==='solo'){
+      $('outcome').textContent=score.won?'Fudel wins · '+score.runs+' to 3':'Tremp wins · 3 to '+score.runs;
+      statistics([['Points',score.points],['Hits',score.hits],['HR',score.homers],['Pitches',score.pitches],['Inning',score.inning]]);
+    }else if(mode==='practice'){
+      $('outcome').textContent=number(score.feet)+' ft';
+      statistics([['Hits',score.hits],['Homers',score.hr],['Pitches',record.inputs.length]]);
+    }else duel(record,result);
+    if(archive&&['free','sol'].includes(mode)){
+      $('cardLink').hidden=$('metadata').hidden=false;
+      $('card').onerror=()=>{$('cardLink').hidden=true};
+      $('cardLink').href=$('card').src='/api/pvp?card='+hash;
+      $('metadata').href='/api/pvp?metadata='+hash;
+    }
+    $('save').onclick=()=>{
+      const url=URL.createObjectURL(new Blob([bytes],{type:'application/json'}));
+      const a=document.createElement('a');
+      a.download='game-'+hash.slice(0,12)+'.json';a.href=url;a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),30000);
+    };
+    $('scoreboard').hidden=$('save').hidden=false;
+    const note=archive?'The archive digest matches. ':'This record came from a link or file. ';
+    ruling('pass','Score verified',note+(result.forfeit?
+      'The recorded forfeit decides the game. DNF means the player did not finish.':
+      'The game engine reproduced the score from the recorded plays.'));
+  }
+
+  function parse(bytes){
+    if(bytes.byteLength>limit)throw new Notice('This record exceeds the 2 MiB limit.');
+    return JSON.parse(decoder.decode(bytes));
+  }
+  function unpack(text){
+    if(text.length>Math.ceil(limit*4/3)||!/^[a-zA-Z0-9_-]+$/.test(text))throw new Notice('The proof link is invalid or too long.');
+    const binary=atob(text.replaceAll('-','+').replaceAll('_','/'));
+    return parse(Uint8Array.from(binary,c=>c.charCodeAt(0)));
+  }
+  async function archived(digest){
+    if(!/^[a-f0-9]{64}$/.test(digest))throw new Notice('The archive address is invalid.');
+    let data;
+    try{
+      const response=await fetch('/api/pvp?proof='+digest,{cache:'no-store',redirect:'error'});
+      if(!response.ok)throw Error();
+      data=await response.json();
+    }catch{throw new Notice('The archived result is unavailable. Retry the link or open a saved file.')}
+    if(data?.digest!==digest)throw new Notice('Archive digest mismatch. Check the original proof link.');
+    return data.receipt;
+  }
+  async function check(file){
+    const ticket=++revision;
+    const url=new URL(location.href),digest=file?null:url.searchParams.get('proof');
+    const archive=digest!==null;
+    $('cardLink').hidden=$('metadata').hidden=$('scoreboard').hidden=$('save').hidden=true;
+    $('save').onclick=null;
+    $('mode').textContent=$('hash').textContent=$('outcome').textContent='';
+    $('scores').replaceChildren();
+    $('scores').removeAttribute('tabindex');$('scores').removeAttribute('aria-label');
+    if(!file&&!archive&&!url.hash){
+      $('source').textContent='Game proof';
+      ruling('empty','Check a result','Open a proof link or load a saved game record.');
+      return;
+    }
+    $('source').textContent=archive?'Archived result':'Local transcript';
+    ruling('checking','Checking result…','Replaying the recorded inputs on this device.');
+    try{
+      if(file&&file.size>limit)throw new Notice('This file exceeds the 2 MiB limit.');
+      if(archive&&(url.hash||url.searchParams.getAll('proof').length!==1))throw new Notice('Use one proof at a time.');
+      const record=file?parse(await file.arrayBuffer()):archive?await archived(digest):unpack(url.hash.slice(1));
+      const bytes=encoder.encode(JSON.stringify(record));
+      if(bytes.length>limit)throw new Notice('This record exceeds the 2 MiB limit.');
+      if(!crypto.subtle)throw new Notice('Open the verifier over HTTPS to check the digest.');
+      const digestBytes=await crypto.subtle.digest('SHA-256',bytes);
+      const hash=Array.from(new Uint8Array(digestBytes),b=>b.toString(16).padStart(2,'0')).join('');
+      if(archive&&hash!==digest)throw new Notice('Archive digest mismatch. The record differs from the linked result.');
+      const core=await engine;
+      if(ticket!==revision)return;
+      if(!core)throw new Notice('The game engine could not load. Reload the page to retry.');
+      let result;
+      try{result=core.call('receipt.verify',record)}
+      catch{throw new Notice('The recorded inputs do not support this result. Check that the game is complete and the file is unchanged.')}
+      display(record,result,hash,bytes,archive);
+    }catch(e){
+      if(ticket===revision)ruling('error','Result unverified',e instanceof Notice?e.message:'The record could not be read. Try the original proof link or JSON file.');
+    }
+  }
+
+  $('open').onclick=()=>$('file').click();
+  $('file').onchange=()=>{
+    const file=$('file').files[0];
+    if(!file)return;
+    $('file').value='';
+    history.replaceState(null,'',location.pathname);
+    check(file);
+  };
+  window.addEventListener('hashchange',()=>check());
+  check();
+})();
