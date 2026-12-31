@@ -25,7 +25,7 @@ function issuer({tree,secret,rpc}){
   async function mainnet(){
     ensure(await rpc('getGenesisHash',[])===GENESIS,'Mainnet identity check failed.');
   }
-  async function checkTree(){
+  async function inspectTree(){
     const {value}=await rpc('getAccountInfo',[config,{encoding:'base64',commitment:'finalized'}]);
     ensure(value?.owner===MPL_BUBBLEGUM_PROGRAM_ID&&!value.executable&&value.data?.[1]==='base64',
       'Missing Bubblegum tree configuration.');
@@ -34,6 +34,10 @@ function issuer({tree,secret,rpc}){
     // Kinobi deserializes the discriminator as ordinary data, so check it here.
     ensure(Buffer.from(entry.discriminator).equals(Buffer.from([122,245,175,248,171,34,0,207]))&&
       entry.version===Version.V2&&!entry.isPublic,'Expected a private Bubblegum V2 tree.');
+    return entry;
+  }
+  async function checkTree(){
+    const entry=await inspectTree();
     ensure([entry.treeCreator,entry.treeDelegate].includes(address),'Unauthorized trophy issuer.');
     ensure(entry.numMinted<entry.totalMintCapacity,'Trophy tree is full.');
   }
@@ -93,6 +97,6 @@ function issuer({tree,secret,rpc}){
     if(tx?.confirmationStatus!=='finalized'||tx.err===undefined)return 'pending';
     return tx.err===null?'confirmed':'failed';
   }
-  return {address,prepare,simulate,send,status};
+  return {address,prepare,simulate,send,status,inspectTree};
 }
 module.exports={issuer};

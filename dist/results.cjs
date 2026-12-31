@@ -56,18 +56,18 @@ function metadata(receipt,digest,bunts=replay(receipt).bunts){
   };
 }
 
-// Production can queue a receipt and verify the public transaction. It has
-// no minting key. The existing escrow signer only identifies this referee.
+// The existing escrow signer only identifies this referee. Only the
+// scheduled worker loads the separate delegated mint signer.
 function configuration(env=process.env){
   if(env.VERCEL_ENV!=='production'||env.CNFT_TREE!==require('./publication.cjs').tree)return {};
   const referee=bs58.encode(createPublicKey(createPrivateKey({
     key:Buffer.from(env.PVP_REFEREE_KEY,'base64'),format:'der',type:'pkcs8'
   })).export({type:'spki',format:'der'}).subarray(-32));
-  return {referee};
+  return {referee,delegate:env.CNFT_DELEGATE};
 }
 
-function results(store,{issuer,roles={},free=false,referee,request=rpc}={}){
-  const queue=require('./mint-queue.cjs').queue(store,referee,request);
+function results(store,{issuer,roles={},free=false,referee,delegate,request=rpc}={}){
+  const queue=require('./mint-queue.cjs').queue(store,referee,request,delegate);
   async function archive(receipt){
     const {bunts}=replay(receipt);
     const digest=hash(receipt),key='proof-'+digest;

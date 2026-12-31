@@ -10,7 +10,7 @@ const bs58=load('bs58').default;
 const turns=load('./turn-proof.cjs');
 const {call}=load('./orbital.js');
 const {checkRanked}=require('../scripts/check-ranked.cjs');
-const {publication,tree,issuer,origin}=load('./publication.cjs');
+const {publication,confirmedMint,tree,issuer,origin}=load('./publication.cjs');
 const {queue}=load('./mint-queue.cjs');
 const {results}=load('./results.cjs');
 const {mock}=require('node:test');
@@ -110,7 +110,10 @@ const pair=()=>{
       rows.set(k,structuredClone(v));return v;
     }
   };
-  const jobs=queue(store,ref.wallet,rpc);
+  const delegate=pair().wallet;
+  await assert.rejects(publication(digest,record,ref.wallet,rpc,b.wallet),/delegate cannot win/);
+  const jobs=queue(store,ref.wallet,rpc,delegate);
+  assert.equal((await queue(store,ref.wallet,rpc).list()).issuer,issuer);
   const archive=results(store,{referee:ref.wallet,request:rpc});
   const paidView={mode:'sol',turnProof:proof,receipt,paid:payout};
   await archive.present({...paidView,paid:null});
@@ -119,7 +122,7 @@ const pair=()=>{
   assert.deepEqual((await jobs.list()).digests,[]);
   assert.equal((await jobs.status(receipt,digest)).status,'unavailable');
   assert.equal((await archive.present({...paidView})).trophyQueued,true);
-  assert.deepEqual(await jobs.list(),{referee:ref.wallet,issuer,tree,digests:[digest]});
+  assert.deepEqual(await jobs.list(),{referee:ref.wallet,issuer:delegate,tree,digests:[digest]});
   await jobs.add(receipt,digest,payout);
   assert.deepEqual((await jobs.list()).digests,[digest]);
   assert.deepEqual(await jobs.status(receipt,digest),{digest,status:'queued'});
@@ -134,13 +137,16 @@ const pair=()=>{
   // every move still pass through the full independent verifier on callback.
   const mint={signature,assetId:pair().wallet,slot:130};
   const reader=mock.method(load('./mint-read.cjs'),'readMint',async args=>{
-    assert.deepEqual(args,{...spec,signature,tree,issuer,rpc});
+    const demo=args.digest===verifier.example.digest;
+    assert.deepEqual(args,{...spec,digest:demo?verifier.example.digest:digest,signature,tree,issuer:demo?issuer:delegate,rpc});
     return mint;
   });
   try{
     const confirmed={digest,status:'confirmed',...mint};
-    assert.deepEqual(await archive.complete(digest,signature),confirmed);
-    assert.equal(reader.mock.callCount(),1);
+    await confirmedMint({...spec,digest:verifier.example.digest,issuer:delegate},signature,rpc,delegate);
+    // Even a callback that supplies its own issuer cannot override the server pin.
+    assert.deepEqual(await jobs.complete(digest,signature,issuer),confirmed);
+    assert.equal(reader.mock.callCount(),2);
     assert.equal(rows.get('trophy-'+id).owner,b.wallet);
     assert.deepEqual(await jobs.status(receipt,digest),confirmed);
     await jobs.add(receipt,digest,payout);

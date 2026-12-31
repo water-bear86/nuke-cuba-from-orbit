@@ -18,7 +18,7 @@ function resultMemo(receipt,digest,reference){
     'sha256='+digest,...(reference?['tx='+reference]:[])].join(':');
 }
 // Never accept an owner, instruction, score or URL from a queue or callback.
-async function publication(digest,record,referee,request=rpc){
+async function publication(digest,record,referee,request=rpc,delegate=issuer){
   const {receipt,payout}=record;
   check(verifyMatch(receipt)===digest,'Invalid game digest.',409);
   let owner,reference;
@@ -38,6 +38,7 @@ async function publication(digest,record,referee,request=rpc){
     const verified=await checkRanked(digest,record,request);
     check(verified.referee===referee&&verified.payout===payout&&verified.payoutSlot>0,
       'Wrong referee or unconfirmed payout.',409);
+    check(verified.winnerWallet!==delegate,'Mint delegate cannot win.',409);
     owner=verified.winnerWallet;
     reference=payout;
   }
@@ -46,9 +47,11 @@ async function publication(digest,record,referee,request=rpc){
   return {id:receipt.id,owner,uri:origin+'/api/pvp?metadata='+digest,name,digest,
     resultMemo:resultMemo(receipt,digest,reference)};
 }
-async function confirmedMint(spec,signature,request=rpc){
+async function confirmedMint(spec,signature,request=rpc,delegate=issuer){
   check(typeof signature==='string'&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(signature)&&
     bs58.decode(signature).length===64,'Invalid transaction signature.');
-  return require('./mint-read.cjs').readMint({...spec,signature,tree,issuer,rpc:request});
+  // The exhibition predates delegation. Queue records never select a signer.
+  const signer=spec.digest===example.digest?issuer:delegate;
+  return require('./mint-read.cjs').readMint({...spec,signature,tree,issuer:signer,rpc:request});
 }
 module.exports={publication,confirmedMint,resultMemo,issuer,tree,origin};
