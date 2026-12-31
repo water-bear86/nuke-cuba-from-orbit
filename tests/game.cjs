@@ -239,9 +239,12 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
  $('versus').click();await tick();
  assert.equal(q.state,'lobby');assert($('hillCard').querySelector('.battleboard'));
  const labels=Array.from($('actions').querySelectorAll('button'),b=>b.textContent);
- for(const label of ['Free 1v1','Practice','Rules','King of the Hill'])assert(labels.includes(label),label);
- await clickPvP('King of the Hill');
- assert.equal(q.state,'lobby');assert.match($('hillCard').textContent,/KING OF THE HILL/);
+ for(const label of ['Free 1v1','Practice','Rules'])assert.equal(labels.filter(v=>v===label).length,1,label);
+ for(const label of ['King of the Hill','Battleboard','Your match'])assert(!labels.includes(label),label);
+ assert.equal($('hillCard').querySelector('h2').textContent,'KING OF THE HILL');
+ assert.equal($('hillCard').querySelectorAll('.hillBanner').length,1);
+ assert.equal($('hillCard').querySelectorAll('.battleboard').length,1);
+ assert($('hillCard').querySelector('.throne').compareDocumentPosition($('hillCard').querySelector('.battleboard'))&win.Node.DOCUMENT_POSITION_FOLLOWING);
  assert.match($('hillCard').textContent,/SOLANA MAINNET/);
  assert.equal($('hillCard').querySelector('.throne .hillBanner').getAttribute('src'),'hill.webp');
  assert.equal($('hillCard').querySelector('.pickLabel').textContent,'Entry 0.01 SOL');
@@ -322,8 +325,12 @@ window.qa={advance,draw,get phase(){return phase},get state(){return state},get 
    assert.equal(b.network,'solana:mainnet');act(0,b);
    return {ok:true,json:async()=>({...status(),call:duel.players[0].last})};
  };
- await clickPvP('Hill');assert($('hillCard').querySelector('.battleboard'));
- await clickPvP('Your match');await clickPvP('Play round');
+ await clickPvP('Back to hill');assert($('hillCard').querySelector('.battleboard'));
+ const mine=$('hillCard').querySelectorAll('.bbMine [data-room="'+duel.id+'"]');
+ assert.equal(mine.length,1,'Resume through a single active match button');
+ assert(!Array.from($('actions').querySelectorAll('button')).some(b=>b.textContent==='Your match'));
+ assert(!$('hillCard').querySelector('#quickPost:not(:disabled),#createLink:not(:disabled)'));
+ mine[0].click();await tick();await clickPvP('Play round');
  for(let j=0;j<6;j++){
    await tick();const scheduled=duel.players[0].pitch;assert(scheduled,'missing pitch '+j);
    later.now=scheduled.start;frame(.01);assert.equal(q.phase,'pitch');

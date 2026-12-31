@@ -7,7 +7,7 @@ const read=file=>fs.readFileSync(__dirname+'/../dist/'+file,'utf8');
 const source=['stakes.js','battleboard.js','challenges.js'].map(read).join('\n')+'\nwindow.Lobby=ChallengeLobby;';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const id='d'.repeat(24),nonce='a'.repeat(64),fundingId='test-blockhash',entry='AQID';
-async function match(host,rejectFirst=false){
+async function match(host,rejectFirst=false,linkOnly=false){
   const {window:w}=new JSDOM(read('index.html'),{
     url:'https://example.org/?pvp=board',runScripts:'outside-only',pretendToBeVisual:true
   });
@@ -38,7 +38,7 @@ async function match(host,rejectFirst=false){
     }}
   }}];
   function room(){
-    const view={mode:'sol',id,terms,expires,phase,seat,round:0,busy:phase!=='open',
+    const view={mode:'sol',id,terms,expires,phase,seat,round:0,busy:phase!=='open',linkOnly,
       players:phase==='open'?[players[0]]:players};
     if(phase==='sign')return {...view,entry,fundingId,signed:false};
     if(phase==='confirm')return {...view,signed:true,fundingId};
@@ -54,7 +54,8 @@ async function match(host,rejectFirst=false){
       case 'sync':return reply({time:Date.now()});
       case 'create':return reply(room());
       case 'join':phase='sign';return reply(room());
-      case 'status':case 'preflight':return reply(room());
+      case 'status':return reply(!host&&phase==='open'?{...room(),seat:-1}:room());
+      case 'preflight':return reply(room());
       case 'sign':phase='confirm';return reply(room());
       default:throw Error('Unexpected action '+body.action);
     }
@@ -66,23 +67,27 @@ async function match(host,rejectFirst=false){
   };
   const count=action=>calls.filter(c=>c.action===action).length;
   try{
-    lobby.open();await tick();
+    lobby.open(linkOnly&&!host?id:'');await tick();
     assert.equal(approvals.length,0);
     if(host){
-      const select=card.querySelector('#boardStake');
-      select.value=String(terms.entry);select.dispatchEvent(new w.Event('change',{bubbles:true}));
-      await click('#quickPost');
+      await click('.pickGrid [data-stake="'+terms.entry+'"]');
+      await click(linkOnly?'#createLink':'#quickPost');
+      assert.equal(count('create'),1,'One host action must create one duel');
       await poll();
       assert.equal(approvals.length,0,'An unmatched host cannot sign yet');
       assert.equal(count('preflight'),0);
       phase='sign';
       await poll();
     }else{
-      await click('[data-room="'+id+'"]');
+      if(linkOnly)assert.match(card.textContent,/Join duel/);
+      await click(linkOnly?'#actions .play':'.bbPublic [data-room="'+id+'"]');
+      assert.equal(count('join'),1,'Join a duel once');
     }
     const intent=calls.find(c=>c.action===(host?'create':'join'));
     assert(intent,card.textContent);
     assert.equal(intent.mode,'sol');assert.equal(intent.stake,terms.entry);
+    assert.equal(intent.match,host&&!linkOnly?true:undefined);
+    assert.equal(intent.linkOnly,host&&linkOnly?true:undefined);
     assert.equal(intent.login,undefined);
     assert.equal(approvals.length,1,'Expected one wallet prompt after match. '+card.textContent);
     assert.equal(approvals[0].account.address,account.address);
@@ -170,6 +175,8 @@ async function autoClaim(){
   await match(false);
   await match(true);
   await match(false,true);
+  await match(true,true,true);
+  await match(false,false,true);
   await autoClaim();
   console.log('PASS matched entry and winner claim prompt once, declined wallet waits for manual retry, confirmed entry starts play');
 })().catch(err=>{console.error(err);process.exitCode=1});

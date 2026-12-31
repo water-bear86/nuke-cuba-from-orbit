@@ -16,7 +16,7 @@ class ChallengeLobby {
     this.el=document.getElementById('lobby');this.card=document.getElementById('hillCard');
     this.stake=Stakes.min;
     this.card.addEventListener('click',event=>{
-      const button=event.target.closest('.battleboard button');
+      const button=event.target.closest('.battleboard button,.bbQuick button');
       if(!button||button.disabled)return;
       this.run(rev=>this.fight(button,rev));
     });
@@ -151,6 +151,7 @@ class ChallengeLobby {
       input.setAttribute('aria-invalid',String(!ok));hint.hidden=ok;
       value.textContent=ok?Stakes.format(entry)+' SOL':'…';
       if(ok)this.stake=entry;
+      Battleboard.setStake(this.card,ok?entry:null);
       const details=this.card.querySelector('.payoutRules p');
       if(details)details.innerHTML=this.payoutRules(Stakes.terms(this.stake));
     };
@@ -165,12 +166,6 @@ class ChallengeLobby {
     choose(this.stake,!Stakes.presets.includes(this.stake));
   }
   selectedStake(){
-    const custom=this.card.querySelector('#boardCustom');
-    if(custom&&!custom.hidden){
-      const stake=Stakes.parse(custom.value);
-      if(stake==null)throw Error('Enter 0.01 to 5 SOL with up to four decimals.');
-      return stake;
-    }
     const label=this.card.querySelector('.customSize');
     if(label&&!label.hidden){
       const input=label.querySelector('input');
@@ -187,55 +182,32 @@ class ChallengeLobby {
       return this.request('heartbeat',{mode:'sol'});
     return this.request('lobby');
   }
-  navigation(hill){
+  board(){
     const info=this.info,last=this.read('last');
-    const plan=Orbital.call('rooms.navigation',{info,last,hill,stake:this.stake});
+    const plan=Orbital.call('rooms.navigation',{info,last,stake:this.stake});
     const actions={
-      board:()=>this.board(),hill:()=>this.menu(),own:()=>this.open(info.own[0].id),
-      host:rev=>this.start('create','sol',null,rev),bid:rev=>this.start('bid','sol',null,rev),
-      bids:()=>this.matches('SEAT BIDS',info.bids),last:()=>this.open(last),
-      free:()=>this.configure(),practice:rev=>this.start('hill','free',null,rev),
+      last:()=>this.open(last),free:()=>this.configure(),
+      practice:rev=>this.start('hill','free',null,rev),
       receipts:()=>this.matches('RESULTS',info.latest),rules:()=>this.rules()
     };
-    this.show(hill?'KING OF THE HILL':'BATTLEBOARD',
-      hill?plan.body:Battleboard.render({...info,stake:this.stake}),
+    this.show('KING OF THE HILL',plan.body+Battleboard.render({...info,stake:this.stake}),
       plan.buttons.map(([action,label,style])=>[label,actions[action],style]));
+    if(this.card.querySelector('.nameSlot'))this.nameBox();
+    else this.nameEditor(()=>this.board());
+    if(this.card.querySelector('#boardWallet'))this.walletPicker();
+    this.bindPicker();
+    this.clock=setInterval(()=>Battleboard.tick(this.card,Date.now()+(this.offset||0)),500);
     this.follow(null,async (rev,count=this.actionCount)=>{
       const fresh=await this.refreshBoard();
       if(this.version!==rev||this.busy===rev||this.actionCount!==count)return;
       this.info=fresh;
       if(this.card.querySelector('input:focus,select:focus,input[aria-invalid="true"]'))return;
-      if(Orbital.call('rooms.changed',{previous:info,fresh,hill})){
+      if(Orbital.call('rooms.changed',{previous:info,fresh})){
         const scroll=this.el.scrollTop;
-        if(hill)this.menu();else this.board();
+        this.board();
         this.el.scrollTop=scroll;
       }
-    },hill?9000:4500);
-  }
-  board(){
-    this.navigation(false);
-    if(this.card.querySelector('.nameSlot')){
-      this.nameBox();
-      this.walletPicker();
-    }else this.nameEditor(()=>this.board());
-    const stake=this.card.querySelector('#boardStake'),custom=this.card.querySelector('#boardCustom');
-    if(stake){
-      const update=()=>{
-        const n=custom.hidden?Number(stake.value):Stakes.parse(custom.value);
-        const ok=Stakes.valid(n);
-        custom.setAttribute('aria-invalid',String(!ok));
-        this.card.querySelector('#boardStatus').textContent=ok?'':'Enter 0.01 to 5 SOL, up to four decimals.';
-        if(ok)this.stake=n;
-        Battleboard.setStake(this.card,n);
-      };
-      stake.onchange=()=>{
-        custom.hidden=stake.value!=='custom';
-        if(!custom.hidden){custom.value=Stakes.format(this.stake);custom.focus();custom.select()}
-        update();
-      };
-      custom.oninput=update;
-    }
-    this.clock=setInterval(()=>Battleboard.tick(this.card,Date.now()+(this.offset||0)),500);
+    },4500);
   }
   async fight(button,rev){
     const plan=Orbital.call('rooms.fight',{info:this.info,button:button.id,dataset:{...button.dataset}});
@@ -253,15 +225,6 @@ class ChallengeLobby {
       case 'open':return this.open(plan.id);
       default:return this.start(plan.action,'sol',plan.room,rev,plan.target);
     }
-  }
-  menu(){
-    this.navigation(true);
-    if(!this.info.session)this.nameBox();
-    else this.nameEditor(()=>this.menu());
-    if(this.card.querySelector('#boardWallet'))this.walletPicker();
-    this.bindPicker();
-    const alt=this.card.querySelectorAll('#actions .alt');
-    if(alt.length)alt[alt.length-1].after(document.createElement('br'));
   }
   matches(title,list){
     this.show(title,'<p>Entry per player · Mainnet only</p>',
@@ -475,8 +438,11 @@ class ChallengeLobby {
     if(this.version!==rev)return;
     const name=session?.name||this.playerName();
     if(sol)this.progress('Checking Mainnet balance…');
-    const match=sol&&action==='create'&&this.card.querySelector('#quickPost')?true:undefined;
-    const body={name,mode,stake,match,room:room?.id,sessionWallet:session?.wallet,reign,target:target?.id};
+    const body={name,mode,stake,room:room?.id,sessionWallet:session?.wallet,reign,target:target?.id};
+    if(sol&&action==='link'){
+      action='create';
+      body.linkOnly=true;
+    }else if(sol&&action==='create')body.match=true;
     if(sol&&this.info.turnProof===3&&['create','challenge','bid','join'].includes(action)){
       const signer=await TurnKey.open(session.wallet);
       if(this.version!==rev)return;
@@ -486,7 +452,7 @@ class ChallengeLobby {
     if(this.version!==rev)return;
     if(sol&&(data.terms?.entry!==stake||data.players[data.seat]?.wallet!==session.wallet||
       (room&&room.id!==data.id)))throw Error('Entry changed. Refresh the match.');
-    if(data.id)this.save('last',data.id);
+    if(!sol&&action!=='hill'&&data.id)this.save('last',data.id);
     if(sol)this.room(data,{id:data.id,stake,wallet:session.wallet});
     else await this.play({...data,target:room?.players[0].score?.feet});
   }
@@ -602,7 +568,6 @@ class ChallengeLobby {
       cancel:rev=>this.cancel(data,rev),
       free:()=>this.configure(),
       board:()=>this.open(),
-      home:this.home,
       refresh:()=>this.open(id),
       play:()=>this.rankedPlay({...data,target}),
       copy:async()=>{

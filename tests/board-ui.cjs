@@ -37,6 +37,8 @@ w.fetch=async(url,options)=>{
       return reply(info());
     case 'challenge':return reply({id:room,phase:'open',mode:'sol',players:[{name:'ALICE',wallet:'alice'}],
       direct:true,targetName:rival.name,seat:0,terms,expires:now+300000});
+    case 'bid':return reply({id:room,phase:'open',mode:'sol',players:[{name:'ALICE',wallet:'alice'}],
+      bid:true,seat:0,terms:{entry:body.stake},expires:now+300000});
     case 'preflight':return reply({error:'Insufficient SOL.'},false);
     default:throw Error('Unexpected request '+body.action);
   }
@@ -50,10 +52,18 @@ const click=async sel=>{
 (async()=>{
  try{
   lobby.open();await tick();
-  assert(el.querySelector('.battleboard .hillBanner'));
+  assert.equal(el.querySelector('h2').textContent,'KING OF THE HILL');
+  assert.equal(el.querySelectorAll('.hillBanner').length,1);
+  assert.match(el.querySelector('.throne').textContent,/3%/);
+  assert(el.querySelector('.throne .hillBanner'));
+  assert.match(el.querySelector('.battleboard').textContent,/Battleboard/i);
+  assert(el.querySelector('.battleboard .bbPlayers'));
+  assert(!el.querySelector('.bbCrown,.bbLeaders,#boardStake,#boardCustom'));
   assert.equal(el.querySelector('[data-king]').dataset.king,book.king.id);
-  assert.match(el.querySelector('.bbCrown').textContent,/QUEEN/);
-  assert.match(el.querySelector('.bbLeaders').textContent,/QUEEN.*ROCCO/);
+  assert.match(el.querySelector('.throne .champ').textContent,/QUEEN.*8 IN A ROW/i);
+  const leaders=Array.from(el.querySelectorAll('.throne .stat'),r=>r.textContent);
+  assert.match(leaders[0],/QUEEN.*8 straight/);
+  assert.match(leaders[1],/ROCCO.*4 straight/);
   assert.equal(requests[0].action,'lobby');
   assert.equal(signIns,0);
   await click('#quickConnect');
@@ -62,12 +72,17 @@ const click=async sel=>{
   assert.equal(presence.method,'POST');assert.equal(presence.network,'solana:mainnet');
   assert.equal(signIns,1);assert.equal(approvals,0);
   assert.equal(el.querySelector('.bbIdentity b')?.textContent,'ALICE');
-  assert(el.querySelector('#quickDisconnect'));
+  assert(el.querySelector('.bbQuick #quickDisconnect'));
+  assert.match(el.querySelector('.bbQuick #quickPost').textContent,/Find match/i);
+  assert.match(el.querySelector('.bbQuick #createLink').textContent,/Create link/i);
   const connected=connections;
-  const select=el.querySelector('#boardStake');
-  assert(select);
-  assert.deepEqual(Array.from(select.options,o=>o.value),['10000000','50000000','100000000','250000000','500000000','1000000000','5000000000','custom']);
-  select.value=String(terms.entry);select.dispatchEvent(new w.Event('change',{bubbles:true}));
+  const picks=el.querySelectorAll('.pickGrid [data-stake]');
+  assert.deepEqual(Array.from(picks,b=>b.dataset.stake),['10000000','50000000','100000000','250000000','500000000','1000000000','5000000000','custom']);
+  await click('[data-stake="custom"]');
+  const input=el.querySelector('.customSize input');
+  input.value='0.1234';input.dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.match(el.querySelector('[data-rival]').textContent,/0[.]1234 SOL/);
+  await click('[data-stake="'+terms.entry+'"]');
   assert.match(el.querySelector('[data-rival]').textContent,/0[.]01 SOL/);
   await click('[data-rival="'+rival.id+'"]');
   const body=requests.at(-1);
@@ -92,7 +107,22 @@ const click=async sel=>{
   assert.equal(el.querySelector('.bbInbox [data-decline]')?.dataset.decline,room);
   assert.match(el.querySelector('.bbInbox').textContent,/0[.]01 SOL/);
   assert(!el.querySelector('.bbPublic'));
+  await click('[data-stake="50000000"]');
+  await click('[data-king]');
+  assert.equal(requests.at(-1).action,'bid');
+  assert.equal(requests.at(-1).reign,book.king.id);
+  assert.equal(requests.at(-1).stake,50000000);
+  assert.equal(requests.filter(r=>r.action==='bid').length,1);
+  assert.match(el.textContent,/Bid sent/);
+  book.rooms[room]={id:room,phase:'final',stake:terms.entry,expires:now+300000,ended:now,
+    players:[{id:nonce,name:'ALICE',wallet:alice.address},{id:'rivalSession',name:rival.name,wallet:'rival'}]};
+  const action=label=>[...el.querySelectorAll('#actions button')].find(b=>b.textContent===label);
+  action('Back to hill').click();await tick();
+  assert(action('Receipts'));
+  action('Receipts').click();await tick();
+  assert.match(el.textContent,/ALICE vs ROCCO/);
+  assert.equal(approvals,0);
   assert.equal(signIns,1);
-  console.log('PASS PvP opens Battleboard, one sign-in, direct challenge at selected stake, private invite and no payment prompt for insufficient funds');
+  console.log('PASS unified hill and Battleboard, one sign-in, direct challenge at selected stake, private invite and no payment prompt for insufficient funds');
  }finally{lobby.hide();w.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

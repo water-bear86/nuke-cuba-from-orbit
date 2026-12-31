@@ -11,6 +11,9 @@ pub(super) fn active(r: &V) -> bool {
 }
 
 pub(super) fn invited(book: &V, r: &V, id: &V) -> bool {
+    if r["linkOnly"] == true {
+        return false;
+    }
     &r["target"]["owner"] == id
         || (!r["bid"].is_null() && &book["king"]["owner"] == id && r["bid"] == book["king"]["id"])
 }
@@ -250,6 +253,9 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
         if let Some(target) = r["target"].get("name") {
             v["targetName"] = target.clone();
         }
+        if r["linkOnly"] == true {
+            v["linkOnly"] = true.into();
+        }
         v
     };
     let mut latest: Vec<_> = mine_rooms
@@ -267,7 +273,11 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
     let own: Vec<_> = mine_rooms
         .into_iter()
         .filter(|r| !matches!(string(&r["phase"]), "final" | "expired"))
-        .map(show)
+        .map(|r| {
+            let mut row = show(r);
+            row["seat"] = json!(seat(r, id));
+            row
+        })
         .collect();
     let incoming: Vec<_> = rooms
         .iter()
@@ -279,7 +289,12 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
     let bids: Vec<_> = rooms
         .iter()
         .copied()
-        .filter(|r| mine && r["phase"] == "open" && !r["bid"].is_null() && r["bid"] == king["id"])
+        .filter(|r| {
+            mine && r["phase"] == "open"
+                && r["linkOnly"] != true
+                && !r["bid"].is_null()
+                && r["bid"] == king["id"]
+        })
         .map(show)
         .collect();
     let open: Vec<_> = rooms
@@ -288,6 +303,7 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
         .copied()
         .filter(|r| {
             r["phase"] == "open"
+                && r["linkOnly"] != true
                 && r["target"].is_null()
                 && r["bid"].is_null()
                 && &r["players"][0]["id"] != id

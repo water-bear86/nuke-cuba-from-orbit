@@ -131,5 +131,49 @@ function player(name){
   const fallback=await queue(player('NEW'),stake*3);
   assert.equal(fallback.phase,'open');assert.equal(fallback.seat,0);
   assert.deepEqual(staleGroup.map(r=>book.rooms[r.id].phase),['closed','closed','closed','open']);
+  // A ranked link is an unlisted seat, with the same balance and identity
+  // checks as a public duel. Existing queues must not consume either side.
+  const host=player('LinkOwner'),invited=player('Slugger'),watch=player('Watcher');
+  await host.connect();await invited.connect();await watch.connect();
+  const privateStake=stake*4;
+  const invite=()=>host.call('create',{stake:privateStake,linkOnly:true});
+  for(const action of ['join','bid','challenge']){
+    await assert.rejects(host.call(action,{stake:privateStake,linkOnly:true}),{status:400});
+  }
+  for(const bad of [{linkOnly:'true'},{linkOnly:true,match:true},{linkOnly:true,match:false}]){
+    await assert.rejects(host.call('create',{stake:privateStake,...bad}),{status:400});
+  }
+  const waiting=await queue(player('QueueOne'),privateStake);
+  const secret=await invite();
+  assert.equal(secret.phase,'open');assert.equal(secret.queued,false);
+  assert.equal(secret.linkOnly,true);assert.notEqual(secret.id,waiting.id);
+  const mine=(await host.call('board')).own;
+  assert.equal(mine.length,1);assert.equal(mine[0].id,secret.id);assert.equal(mine[0].linkOnly,true);
+  const hidden=async p=>assert(!JSON.stringify(await p.call('board')).includes(secret.id));
+  await hidden(watch);await hidden(invited);
+  assert.equal((await queue(player('QueueTwo'),privateStake)).id,waiting.id);
+  const unrelated=await queue(player('QueueThree'),privateStake);
+  assert.equal(unrelated.phase,'open');assert.notEqual(unrelated.id,secret.id);
+  const link={room:secret.id},take={...link,stake:privateStake};
+  assert.equal((await host.call('status',link)).linkOnly,true);
+  const preview=await invited.call('status',link);
+  assert.equal(preview.linkOnly,true);assert.equal(preview.seat,-1);
+  assert.equal(preview.terms.entry,privateStake);
+  await assert.rejects(watch.call('cancel',link),{status:409});
+  await assert.rejects(host.call('join',take),{status:409});
+  await assert.rejects(invited.call('join',{...take,stake}),{status:409});
+  emptyWallet=invited.wallet;
+  await assert.rejects(invited.call('join',take),/Insufficient SOL/);
+  emptyWallet=null;
+  const accepted=await invited.call('join',take);
+  assert.equal(accepted.phase,'sign');assert.equal(accepted.seat,1);assert.equal(accepted.linkOnly,true);
+  assert.equal(accepted.entry,'mock');assert.deepEqual(checks.slice(-2),[host.wallet,invited.wallet]);
+  await assert.rejects(watch.call('join',take),{status:409});
+  await hidden(watch);
+  const old=await watch.call('create',{stake:privateStake,linkOnly:true});
+  now=old.expires;
+  await assert.rejects(invited.call('join',{room:old.id,stake:privateStake}),{status:409});
+  assert.equal((await watch.call('status',{room:old.id})).phase,'closed');
+  console.log('PASS ranked link privacy, queue isolation, stake, balance, expiry and first eligible guest');
   console.log('PASS wallet roles, private sessions, exact-stake queue, conditional retry, expiry, bounded skips and error propagation');
 })().catch(e=>{console.error(e);process.exitCode=1});

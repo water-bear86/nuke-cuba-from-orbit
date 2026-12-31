@@ -20,11 +20,11 @@ pub(super) fn changed(x: &V) -> bool {
         "enabled",
         "feeWallet",
     ];
-    let board = ["onlineCount", "rivals", "open"];
     shared.iter().any(|&k| previous[k] != fresh[k])
-        || (x["hill"] != true
-            && (previous["me"]["id"] != fresh["me"]["id"]
-                || board.iter().any(|&k| previous[k] != fresh[k])))
+        || previous["me"]["id"] != fresh["me"]["id"]
+        || ["onlineCount", "rivals", "open"]
+            .iter()
+            .any(|&k| previous[k] != fresh[k])
 }
 
 pub(super) fn fight(x: &V) -> Result<V, String> {
@@ -33,6 +33,7 @@ pub(super) fn fight(x: &V) -> Result<V, String> {
     match x["button"].as_str() {
         Some("quickConnect") => return Ok(json!({"action":"connect"})),
         Some("quickDisconnect") => return Ok(json!({"action":"disconnect"})),
+        Some("createLink") => return Ok(json!({"action":"link"})),
         Some("quickPost") => return Ok(json!({"action":"create"})),
         _ => {}
     }
@@ -93,7 +94,7 @@ fn hill(info: &V, stake: u64) -> String {
         )
     };
     let label = if info["enabled"] == true {
-        "RANKED"
+        "RANKED · 3% FEE"
     } else {
         "ENTRIES CLOSED"
     };
@@ -120,66 +121,28 @@ fn hill(info: &V, stake: u64) -> String {
     } else {
         "Longest win streak takes the crown. One loss resets it."
     };
-    write!(
-        body,
-        r#"</div><p>{description}</p><div class="nameSlot"></div>"#
-    )
-    .unwrap();
-    if info["enabled"] == true && info["session"].is_null() && rows(&info["own"]).is_empty() {
-        body.push_str(WALLET_PICKER);
-    }
+    write!(body, r#"</div><p class="hillNote">{description}</p>"#).unwrap();
     body
 }
 
 pub(super) fn navigation(x: &V) -> V {
     let info = &x["info"];
-    let own = rows(&info["own"]);
-    let king = &info["king"];
-    let is_hill = x["hill"] == true;
     let mut buttons = Vec::new();
-    if is_hill {
-        let count = rows(&info["incoming"]).len();
-        let notice = if count > 0 {
-            format!(" ({count} new)")
-        } else {
-            String::new()
-        };
-        buttons.push(json!(["board", format!("Battleboard{notice}"), "play"]));
-    }
-    if !own.is_empty() {
-        buttons.push(json!([
-            "own",
-            "Your match",
-            if is_hill { "small alt" } else { "play" }
-        ]));
-    } else if is_hill {
-        if info["enabled"] == true {
-            buttons.push(json!(["host", "Host duel", "small alt"]));
-            if !king.is_null() && king["mine"] != true {
-                buttons.push(json!(["bid", "Challenge king", "small alt"]));
-            }
-        }
-        let bids = rows(&info["bids"]).len();
-        if bids > 0 {
-            buttons.push(json!(["bids", format!("Seat bids ({bids})"), "small alt"]));
-        }
-    }
-    buttons.push(json!(["free", "Free 1v1"]));
-    buttons.push(json!(["practice", "Practice"]));
-    if !is_hill {
-        buttons.push(json!(["hill", "King of the Hill"]));
-        buttons.push(json!(["rules", "Rules"]));
-    }
-    if present(&x["last"]) && (is_hill || !own.iter().any(|r| r["id"] == x["last"])) {
-        buttons.push(json!(["last", "Last duel"]));
-    }
     if !rows(&info["latest"]).is_empty() {
         buttons.push(json!(["receipts", "Receipts"]));
     }
-    if is_hill {
-        buttons.push(json!(["rules", "Rules"]));
+    if present(&x["last"])
+        && !rows(&info["own"])
+            .iter()
+            .chain(rows(&info["latest"]))
+            .any(|r| r["id"] == x["last"])
+    {
+        buttons.push(json!(["last", "Last duel"]));
     }
-    json!({"body":if is_hill{hill(info,n(&x["stake"]))}else{String::new()},"buttons":buttons})
+    buttons.push(json!(["free", "Free 1v1"]));
+    buttons.push(json!(["practice", "Practice"]));
+    buttons.push(json!(["rules", "Rules"]));
+    json!({"body":hill(info,n(&x["stake"])),"buttons":buttons})
 }
 
 pub(super) fn configure(x: &V) -> V {
@@ -243,7 +206,7 @@ pub(super) fn rules_page(stake: u64) -> String {
         r#"<div class="lineup">
       <p>Same bat, same six pitches. Uncaught hits count in feet. Equal score? One pitch each until someone wins.</p>
       <p>After the first player posts a score, the other has five minutes to reply or forfeits.</p>
-      <p><strong>Battleboard</strong><br>Connect your wallet to go online. Sign in once per 12-hour session, then pick a rival or use Find match to pair with another player at your entry. You can decline a direct challenge. Unanswered offers expire after five minutes.</p>
+      <p><strong>Battleboard</strong><br>Connect your wallet to go online. Sign in once per 12-hour session, then pick a rival or use Find match to pair with another player at your entry. Create link keeps your match off the board. The first eligible player with the link can join. You can decline a direct challenge. Unanswered offers expire after five minutes.</p>
       <p><strong>Ranked · Mainnet only</strong><br>Pick 0.01 to 5 SOL. Your opponent matches that entry. The challenger sets the price of a seat bid. The king can accept or pass. Both players sign one escrow deposit.</p>
       <p>The server times each swing and calls the winner. Lag can affect hits. Claim within 24 hours of matchup. After that, only refunds are available.</p>
       <p>The longest active winning streak holds the crown. A loss or forfeit resets your streak. Equal streaks go to whoever got there first.</p>

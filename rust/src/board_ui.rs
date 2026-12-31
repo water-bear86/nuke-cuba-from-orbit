@@ -104,6 +104,7 @@ struct Board {
     busy: bool,
     now: u64,
     stake: u64,
+    king_id: String,
 }
 
 impl Board {
@@ -115,39 +116,6 @@ impl Board {
         )
     }
 
-    fn crown(&self, king: &Value, rivals: &[&Value]) -> String {
-        let id = text(&king["id"]);
-        let (name, description) = if king.is_object() {
-            let who = if king["mine"] == true {
-                "Your reign"
-            } else {
-                "King"
-            };
-            (
-                escape(text(&king["name"])),
-                format!("{} · {}", who, streak(&king["streak"])),
-            )
-        } else {
-            ("Crown vacant".into(), "Longest win streak takes it".into())
-        };
-        let mut html = format!(
-            r#"<div class="bbCrown"><div class="bbWho">{KING_ICON}<div><b>{name}</b><small>{description}</small></div></div>"#
-        );
-        if self.enabled
-            && !self.busy
-            && valid_id(id)
-            && king["mine"] != true
-            && !rivals
-                .iter()
-                .any(|p| p["king"] == true && p["busy"] == true)
-        {
-            let challenge = self.challenge("king", id, "Challenge king", text(&king["name"]));
-            write!(html, r#"<div class="bbMove">{challenge}</div>"#).unwrap();
-        }
-        html.push_str("</div>");
-        html
-    }
-
     fn offer(&self, r: &Value, group: Group) -> String {
         let id = text(&r["id"]);
         let mine = group == Group::Own;
@@ -155,10 +123,17 @@ impl Board {
         let bid = r["bid"] == true;
         let host = text(&r["names"][0]);
         let name = if mine {
-            [text(&r["names"][1]), text(&r["targetName"])]
+            let other = if r["seat"] == 1 { 0 } else { 1 };
+            [text(&r["names"][other]), text(&r["targetName"])]
                 .into_iter()
                 .find(|s| !s.is_empty())
-                .unwrap_or(if bid { "King" } else { "Open to all" })
+                .unwrap_or(if bid {
+                    "King"
+                } else if r["linkOnly"] == true {
+                    "Invite link"
+                } else {
+                    "Open to all"
+                })
         } else if host.is_empty() {
             "Player"
         } else {
@@ -212,9 +187,10 @@ impl Board {
     }
 
     fn rival(&self, r: &Value) -> String {
+        let king_id = self.king_id.as_str();
         let id = text(&r["id"]);
         let name = text(&r["name"]);
-        let king = r["king"] == true;
+        let king = r["king"] == true || id == king_id;
         let icon = badge(id, king);
         let class = if king { " bbKing" } else { "" };
         let streak = streak(&r["streak"]);
@@ -224,6 +200,8 @@ impl Board {
             "Busy".into()
         } else if !self.enabled {
             "Closed".into()
+        } else if king && valid_id(king_id) {
+            self.challenge("king", king_id, "Challenge king", name)
         } else {
             self.challenge("rival", id, "Challenge", name)
         };
@@ -262,6 +240,7 @@ impl Board {
 
     fn controls(&self, html: &mut String, session: &Value) {
         if !self.enabled {
+            html.push_str(r#"<div class="nameSlot"></div>"#);
             return;
         }
         html.push_str(r#"<div class="bbQuick"><div class="bbAccess">"#);
@@ -279,58 +258,17 @@ impl Board {
         } else {
             html.push_str(r#"<div class="nameSlot"></div><select id="boardWallet" aria-label="Solana wallet" hidden></select><button type="button" id="quickConnect">Connect wallet</button></div><select id="boardAccount" aria-label="Player account" hidden></select><small id="accountHelp" hidden></small>"#);
         }
-        html.push_str(r#"<div class="bbChallenge"><label for="boardStake">Entry <small>3% fee</small></label><select id="boardStake" aria-label="Entry in SOL">"#);
-        for n in rules::PRESETS {
-            let selected = if n == self.stake { " selected" } else { "" };
-            write!(
-                html,
-                r#"<option value="{n}"{selected}>{} SOL</option>"#,
-                rules::format(n)
-            )
-            .unwrap();
-        }
-        let (select, hide) = if rules::PRESETS.contains(&self.stake) {
-            ("", " hidden")
-        } else {
-            (" selected", "")
-        };
-        let amount = rules::format(self.stake);
-        write!(html,r#"<option value="custom"{select}>Custom</option></select><input id="boardCustom" aria-label="Custom entry in SOL" inputmode="decimal" placeholder="0.01 to 5" autocomplete="off" value="{amount}"{hide}>"#).unwrap();
         if !self.busy {
-            html.push_str(r#"<button type="button" id="quickPost">Find match</button>"#);
+            html.push_str(r#"<div class="bbChallenge"><button type="button" id="quickPost">Find match</button><button type="button" id="createLink">Create link</button></div>"#);
         }
-        html.push_str(r#"</div><div id="boardStatus" role="status"></div></div>"#);
-    }
-}
-
-fn standings(html: &mut String, leaders: &Value) {
-    let mut n = 0;
-    for leader in rows(leaders)
-        .iter()
-        .filter(|r| count(&r["streak"]) > 0)
-        .take(3)
-    {
-        if n == 0 {
-            html.push_str(r#"<ol class="bbLeaders" aria-label="Top win streaks">"#)
-        }
-        n += 1;
-        let name = escape(text(&leader["name"]));
-        let wins = count(&leader["streak"]);
-        write!(
-            html,
-            "<li><span>{n}</span><b>{name}</b><em>{wins}</em></li>"
-        )
-        .unwrap();
-    }
-    if n > 0 {
-        html.push_str("</ol>")
+        html.push_str(r#"<div id="boardStatus" role="status"></div></div>"#);
     }
 }
 
 fn render(info: &Value) -> String {
     let now = count(&info["time"]);
     let own = unique(rows(&info["own"]).iter(), None);
-    let rivals = unique(rows(&info["rivals"]).iter(), None);
+    let mut rivals = unique(rows(&info["rivals"]).iter(), None);
     let incoming = unique(
         rows(&info["incoming"]).iter().chain(rows(&info["bids"])),
         Some(now),
@@ -345,6 +283,7 @@ fn render(info: &Value) -> String {
         busy: !own.is_empty(),
         now,
         stake,
+        king_id: text(&info["king"]["id"]).into(),
     };
     let king = &info["king"];
     let online = if info["onlineCount"].is_number() {
@@ -356,40 +295,32 @@ fn render(info: &Value) -> String {
             if rivals.len() == 1 { "" } else { "s" }
         )
     };
-    let status = if board.enabled {
-        "Mainnet"
-    } else {
-        "Entries closed"
-    };
-    let mut html = String::from(
-        r#"<div class="battleboard"><img src="hill.webp" class="hillBanner" width="1440" height="480" alt="Umpire Toly with his red Lada above Havana at sunset">"#,
-    );
-    html.push_str(&board.crown(king, &rivals));
-    write!(
-        html,
-        r#"<div class="bbTop"><span>{status}</span><span class="bbOnline">{online}</span></div>"#
-    )
-    .unwrap();
+    // A standing king can receive a seat bid while offline. If online, use
+    // their existing row so there is only one way to challenge the king.
+    if board.enabled
+        && !board.busy
+        && valid_id(&board.king_id)
+        && king["mine"] != true
+        && !rivals.iter().any(|p| p["king"] == true)
+    {
+        rivals.insert(0, king);
+    }
+    let mut html = String::new();
     board.controls(&mut html, &info["session"]);
-    standings(&mut html, &info["leaders"]);
+    write!(html, r#"<section class="battleboard" aria-label="Battleboard"><div class="bbTop"><h3>Battleboard</h3><span class="bbOnline">{online}</span></div>"#).unwrap();
     board.section(&mut html, Group::Own, &own);
     board.section(&mut html, Group::Incoming, &incoming);
     board.section(&mut html, Group::Public, &open);
     board.section(&mut html, Group::Rivals, &rivals);
-    if !king.is_object()
-        && own.is_empty()
-        && incoming.is_empty()
-        && open.is_empty()
-        && rivals.is_empty()
-    {
+    if own.is_empty() && incoming.is_empty() && open.is_empty() && rivals.is_empty() {
         let prompt = if board.enabled {
-            "Choose your entry and hit Find match. You can share the invite while you wait."
+            "No open duels yet."
         } else {
-            "Ranked entries are closed. Free duels are open."
+            "Free duels are open."
         };
-        write!(html,r#"<div class="bbEmpty"><div aria-hidden="true"><img src="ball.svg" alt="" width="54" height="54"></div><b>First up!</b><p>{prompt}</p></div>"#).unwrap();
+        write!(html, r#"<p class="bbEmpty">{prompt}</p>"#).unwrap();
     }
-    html.push_str("</div>");
+    html.push_str("</section>");
     html
 }
 

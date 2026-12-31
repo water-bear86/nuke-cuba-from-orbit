@@ -56,19 +56,23 @@ Open [PvP](https://www.nukecubafromorbit.com/?pvp=1). Both players get the same 
 
 In ranked play the server sends one pitch at a time and scores a swing when it arrives. Network latency affects the timing. Once a player finishes an inning, the opponent has five minutes to finish or forfeit. For a free invitation this clock starts when the guest joins. Equal scores go to sudden death for as long as the match is active.
 
-### [Battleboard](https://www.nukecubafromorbit.com/?pvp=board)
+### [King of the Hill and Battleboard](https://www.nukecubafromorbit.com/?pvp=board)
 
-PvP opens directly on the Battleboard. **Connect wallet** signs you in and lists you under Rivals for challenges. Sign-in checks your balance without moving SOL. The session lasts up to 12 hours in this browser. **Sign out** ends it immediately. Inactive players disappear after 90 seconds and return when they reopen the board.
+PvP opens King of the Hill with the live Battleboard directly below it. Pick your entry once on the hill. **Connect wallet** signs you in and lists you under Rivals for challenges. Sign-in checks your balance without moving SOL. The session lasts up to 12 hours in this browser. **Sign out** ends it immediately. Inactive players disappear after 90 seconds and return when they reopen the board.
 
 Choose a public handle using 2 to 12 letters, numbers or underscores. **Edit** lets you change it for future matches by signing a message with the same wallet. **View card** shows the winner and opponent with the capitalization they chose for that match. A handle is a display name. Only the wallet that entered the match can receive the prize.
 
 Use a funded Mainnet player account. The escrow requires two players, a referee and a fee recipient with different addresses. If the wallet only shares the fee account, switch accounts in your wallet. The board lists available accounts and excludes the fee address.
 
-The board starts at 0.01 SOL. **Find match** pairs you with the oldest available player queued at the same stake. If nobody is waiting, your entry appears under Open duels for up to five minutes. You can leave the queue or share the link while you wait. **Challenge** invites a specific rival. Use **Join** for an open match or **Accept** for an invitation at the posted entry. Only the invited player can accept a private offer. Once matched, review the escrow transaction in your wallet. Play starts automatically when both entries are confirmed. If you dismiss the wallet prompt, use **Approve** to retry.
+Entry starts at 0.01 SOL. **Find match** pairs you with the oldest available player queued at the same stake. If nobody is waiting, your entry appears under Open duels for up to five minutes. Use **Leave queue** to cancel while you wait.
+
+**Create link** makes an unlisted ranked duel at the selected entry. It stays out of matchmaking and the public board. The first eligible player with the link can join within five minutes. Keep the room open to approve the entry.
+
+**Challenge** invites a specific rival. Use **Join** for an open match or **Accept** for an invitation at the posted entry. Only the named rival can accept a direct challenge. Once matched, review the escrow transaction in your wallet. Play starts automatically when both entries are confirmed. If you dismiss the wallet prompt, use **Approve** to retry.
 
 The server checks the host’s Mainnet balance before listing an offer and checks both wallets at acceptance and before funding. Each wallet must cover the stake, a potential claim fee and the rent reserve. Hosts also need the entry network fee. A balance check does not lock funds. Both players must sign to fund the escrow.
 
-### King of the Hill
+### Ranked results and payouts
 
 | Example at 1 SOL each | SOL | Share of both entries |
 | --- | ---: | ---: |

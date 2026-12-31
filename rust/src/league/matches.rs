@@ -17,6 +17,13 @@ pub(super) fn validate(a: &V) -> Outcome {
         400,
         "Match terms are fixed.",
     )?;
+    if let Some(link) = b.get("linkOnly") {
+        require(
+            action == "create" && link.is_boolean() && (link != true || b.get("match").is_none()),
+            400,
+            "Create a link invite separately from matchmaking.",
+        )?;
+    }
     require(
         b.get("network").is_none_or(|v| v == "solana:mainnet")
             && b.get("cluster").is_none_or(|v| v == "mainnet-beta"),
@@ -114,13 +121,15 @@ fn open(book: &mut V, a: &V, player: V, now: u64) -> Outcome {
     let action = string(&b["action"]);
     let id = &a["id"];
     let stake = number(&b["stake"]);
-    let queued = action == "create" && b["match"] == true;
+    let link_only = action == "create" && b["linkOnly"] == true;
+    let queued = action == "create" && !link_only && b["match"] == true;
     if queued {
         // Stable sort preserves arrival order on equal millisecond deadlines.
         let mut candidates: Vec<_> = entries(&book["rooms"])
             .filter(|(_, r)| {
                 let host = &r["players"][0];
                 r["queued"] == true
+                    && r["linkOnly"] != true
                     && r["phase"] == "open"
                     && r["bid"].is_null()
                     && r["target"].is_null()
@@ -199,6 +208,9 @@ fn open(book: &mut V, a: &V, player: V, now: u64) -> Outcome {
         "stake":stake,"round":0,"expires":now+TURN,"players":[player]});
     if !target.is_null() {
         room["target"] = target;
+    }
+    if link_only {
+        room["linkOnly"] = true.into();
     }
     book["rooms"][key] = room;
     Ok(json!({"effect":"host","room":key}))
@@ -486,7 +498,7 @@ pub(super) fn view(a: &V) -> Outcome {
         && r["refunded"].is_null()
         && r["refundAt"].as_u64().is_some_and(|end| now >= end);
     for field in [
-        "phase", "took", "crowned", "streak", "paid", "refunded", "escrow", "refundAt",
+        "phase", "took", "crowned", "streak", "paid", "refunded", "escrow", "refundAt", "linkOnly",
     ] {
         if let Some(v) = r.get(field) {
             data[field] = v.clone();

@@ -252,7 +252,9 @@ fn room(x: &V) -> V {
                 body.push_str("<p>Waiting for the winner to claim.</p>");
             }
         }
-        button(if sol { "board" } else { "free" }, "New duel", "small alt");
+        if !sol {
+            button("free", "New duel", "small alt");
+        }
     } else if phase == "closed" {
         body.push_str("<p>Entry closed. No duel funded.</p>");
         poll = false;
@@ -290,9 +292,15 @@ fn room(x: &V) -> V {
             .unwrap();
         } else if d["bid"] == true {
             body.push_str("<p>Bid sent. The king can accept or pass.</p>");
+        } else if queued {
+            write!(
+                body,
+                "<p>Looking for a rival at {entry} SOL. Keep this open for the wallet prompt.</p>"
+            )
+            .unwrap();
         } else {
-            if queued {
-                write!(body,"<p>Looking for a rival at {entry} SOL. Keep this open for the wallet prompt.</p>").unwrap();
+            if d["linkOnly"] == true {
+                body.push_str("<p>Unlisted duel. Send this link to a friend and stay here to approve the entry.</p>");
             } else if sol {
                 body.push_str("<p>Open duel. First to join gets the seat.</p>");
             } else {
@@ -346,8 +354,7 @@ fn room(x: &V) -> V {
         );
     }
     button("refresh", "Refresh", "small");
-    button("board", if sol { "Battleboard" } else { "Hill" }, "small");
-    button("home", "Title screen", "small");
+    button("board", "Back to hill", "small");
     let period = if !poll
         || (seat.is_none() && (sol || !players.as_array().is_some_and(|p| p.len() == 1)))
     {

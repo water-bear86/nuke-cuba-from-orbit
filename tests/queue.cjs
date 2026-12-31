@@ -67,7 +67,10 @@ async function queue(scenario){
   w.fetch=async(url,{method,body,headers})=>{
     assert.equal(url,'/api/pvp');assert.equal(method,'POST');
     const request=JSON.parse(body);calls.push(request.action);
-    if(request.action==='create')assert.equal(request.match,scenario==='hill'?undefined:true);
+    if(request.action==='create'){
+      assert.equal(request.match,scenario==='hill'?undefined:true);
+      assert.equal(request.linkOnly,scenario==='hill'?true:undefined);
+    }
     try{return Response.json(await api(request,tag(headers['X-Player'])))}
     catch(e){if(!e.status)throw e;return Response.json({error:e.message},{status:e.status})}
   };
@@ -90,10 +93,17 @@ async function queue(scenario){
     assert(button&&!button.disabled,label+' unavailable: '+card.textContent);
     button.click();await pending;
   };
+  const connectRival=async()=>{
+    const other=pair(),id=tag('other'),time=Date.now();
+    const message=Buffer.from('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+id+'\n'+time);
+    const login={wallet:address(other),time,signature:sign(null,message,other.privateKey).toString('base64')};
+    await api({action:'presence',mode:'sol',name:'RIVAL',login},id);
+    return {id,login};
+  };
   try{
     lobby.open();await pending;
     assert(lobby.info.enabled,card.textContent);
-    assert.equal(get('#boardStake').value,'10000000','Default to the minimum funded entry');
+    assert.equal(get('.pickGrid [aria-pressed="true"]').dataset.stake,'10000000','Default to the minimum funded entry');
     if(scenario==='absent'){
       await click('#quickConnect');
       assert.match(get('#boardStatus').textContent,/wallet/i);
@@ -101,18 +111,50 @@ async function queue(scenario){
     }
     assert.equal(lobby.info.feeWallet,FEE_ADDRESS);
     if(scenario==='hill'){
-      await clickAction('King of the Hill');
       assert(!get('#boardWallet').hidden);
       assert(get('#boardAccount option').disabled,'Fee account cannot sign');
       choose('#boardWallet','1');
       assert.equal(get('#boardAccount').value,player.address,'Auto-select the first eligible player');
-      await clickAction('Host duel');
+      await click('#quickConnect');
+      await click('[data-stake="custom"]');
+      const stake=get('.customSize input');
+      stake.value='0.1234';stake.dispatchEvent(new w.Event('input',{bubbles:true}));
+      await click('#createLink');
       assert.deepEqual(signed,[player.address]);
       assert.deepEqual(calls,['lobby','presence','create']);
       assert.equal(approvals,0);
-      const board=await api({action:'lobby'},tag('other'));
-      assert.equal(board.open.length,1,card.textContent);
-      assert.equal(board.open[0].queued,false,'Host duel remains an explicit open listing');
+      const invite=get('input[readonly]').value;
+      const room=new URL(invite).searchParams.get('duel');
+      assert.match(room,/^[a-f0-9]{24}$/);
+      assert.equal(invite,w.location.origin+'/?duel='+room);
+      let copied;
+      w.navigator.clipboard={writeText:async text=>{copied=text}};
+      await clickAction('Copy invite');
+      assert.equal(copied,invite);
+      const host=tag(lobby.token),mine=(await api({action:'lobby'},host)).own;
+      assert.equal(mine.length,1);assert.equal(mine[0].id,room);
+      assert.equal(mine[0].linkOnly,true);assert.equal(mine[0].queued,false);
+      assert.equal(mine[0].terms.entry,123400000);
+      const {id,login}=await connectRival();
+      assert(!JSON.stringify(await api({action:'lobby'},id)).includes(room),'Link stays off the public board');
+      const preview=await api({action:'status',room},id);
+      assert.equal(preview.seat,-1);assert.equal(preview.terms.entry,123400000);
+      const turnKey=address();
+      const accepted=await api({action:'join',mode:'sol',room,stake:preview.terms.entry,turnKey},id);
+      assert.equal(accepted.id,room);assert.equal(accepted.phase,'sign');assert.equal(accepted.seat,1);
+      const guestBoard=await api({action:'lobby'},id);
+      assert.equal(guestBoard.own[0].seat,1);
+      const resume=w.document.createElement('div');
+      resume.innerHTML=w.Orbital.call('board.render',guestBoard);
+      assert.equal(resume.querySelector('.bbMine .bbWho b').textContent,accepted.players[0].name);
+      assert.deepEqual(accepted.players.map(p=>p.wallet),[player.address,login.wallet]);
+      require('../dist/turn-key.js').review(Buffer.from(accepted.entry,'base64'),accepted,accepted,turnKey);
+      assert.equal(approvals,0,'No deposit before the host sees a match');
+      await api({action:'cancel',mode:'sol',room},id);
+      const listed=await api({action:'create',mode:'sol',stake:10000000,turnKey:address()},host);
+      const board=await api({action:'lobby'},id);
+      assert.equal(board.open.length,1);assert.equal(board.open[0].id,listed.id);
+      assert.equal(board.open[0].queued,false,'Existing unqueued duels stay public without linkOnly');
       return;
     }
     if(scenario==='multi'){
@@ -141,7 +183,6 @@ async function queue(scenario){
       assert.match(get('#hint').textContent,/letters/);
       await clickAction('Cancel');
       assert.equal(get('.bbIdentity b').textContent,handle);
-      await clickAction('King of the Hill');
       await click('#editPlayerName');
       await clickAction('Save name');
       assert.deepEqual(signed,logins,'Unchanged names need no signature');
@@ -157,7 +198,6 @@ async function queue(scenario){
       handle='Bat_99';
       assert.equal(lobby.info.session.name,handle,card.textContent);
       assert.equal(lobby.read('name'),handle);
-      await clickAction('Battleboard');
       assert.equal(get('.bbIdentity b').textContent,handle);
       lobby.configure({mode:'sol',players:[{name:'Rival'}],terms:w.Orbital.call('rules.terms',10_000_000)});
       await click('#editPlayerName');
@@ -166,10 +206,11 @@ async function queue(scenario){
       assert.match(card.textContent,/Join duel/);
       lobby.board();
     }
-    choose('#boardStake','1000000000');await click('#quickPost');
+    await click('[data-stake="1000000000"]');await click('#quickPost');
     assert.match(get('#boardStatus').textContent,/Insufficient SOL/);
-    choose('#boardStake','10000000');await click('#quickPost');
+    await click('[data-stake="10000000"]');await click('#quickPost');
     assert.match(card.textContent,/open duel|searching|queue|waiting/i,card.textContent);
+    assert(!card.querySelector('input[aria-label="Challenge link"]'),'Public queues are separate from link invitations');
     const board=await api({action:'lobby'},tag('other'));
     assert.equal(board.open.length,1);assert.equal(board.open[0].terms.entry,10_000_000);
     assert.equal(board.open[0].queued,true);
@@ -177,10 +218,7 @@ async function queue(scenario){
     assert.deepEqual(signed,logins);assert.equal(approvals,0);
     assert.deepEqual(balances,[...logins,player.address,player.address]);
     assert.deepEqual(calls,[...logins.flatMap(()=>['lobby','presence']),'create','create']);
-    const other=pair(),id=tag('other'),time=Date.now();
-    const message=Buffer.from('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+id+'\n'+time);
-    const login={wallet:address(other),time,signature:sign(null,message,other.privateKey).toString('base64')};
-    await api({action:'presence',mode:'sol',name:'RIVAL',login},id);
+    const {id,login}=await connectRival();
     const turnKey=address();
     const match=await api({action:'create',mode:'sol',match:true,stake:10_000_000,turnKey},id);
     assert.equal(match.turnKeys[1],turnKey);
@@ -202,5 +240,5 @@ async function queue(scenario){
 }
 (async()=>{
   await queue('absent');await queue('multi');await queue('switch');await queue('hill');
-  console.log('PASS no wallet, account selection, live account change, signed handle edits, fee-wallet exclusion, simulated 0.5 SOL balance, public queue and KOTH wallet switching');
+  console.log('PASS no wallet, account selection, account changes, signed handle edits, fee-wallet exclusion, balance checks, public queue, unlisted custom-stake links and KOTH wallet switching');
 })().catch(e=>{console.error(e);process.exitCode=1});

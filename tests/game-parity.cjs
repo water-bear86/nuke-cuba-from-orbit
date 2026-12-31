@@ -1,6 +1,7 @@
 'use strict';
-// Stable snapshots from the last JS release (0fe178b). The optional
-// --baseline switch regenerates them in a checkout with that commit.
+// Gameplay snapshots from the last JS release (0fe178b). The optional
+// --baseline switch prints the old release including its standalone board.
+// The board fixture now covers the embedded King of the Hill layout.
 // Tiny libm differences in sin/hypot are ignored below eight decimal places.
 // Integers, timing decisions, all input records and scores remain exact.
 const assert=require('node:assert/strict');
@@ -16,7 +17,7 @@ const {Ballgame,Duel}=baseline?
 const fixtures={
   field:'6d9a234c66e705041967fcd3e4d4cfd0fde8347620707b187514691a632110e1',
   art:'5a66af13fa8abc6174f88605ec57c0a584f71d284a03189b71c3edecb39f36f6',
-  board:'6986888362be9c12bcd46c8d468eb86f74b2ca211eb2295b77129b47d494a6ef',
+  board:'e03153c0b759e59fb56174af79b5409c6214e7191557f8f20d3e322677e621c0',
   solo:'a6c4f4f781b2fbbc1cf455ea10b52a20b03fe6baddb1087d2ed28f6e3bc6e998',
   scoring:'0dc113142bc39f7ac37e5c846cd34704a2a84b909cad66136279ff4ce1ff6b8c',
   duels:'e13be25db3dd8671a8b71d5adf319ffea46c7adcd3295bcc819e4dc992125839'
@@ -34,7 +35,7 @@ function digest(label,collect){
   collect(add);
   const result=hash.digest('hex');
   if(baseline)console.log(label,result);
-  else assert.equal(result,fixtures[label],label+' diverged from 0fe178b');
+  else assert.equal(result,fixtures[label],label+' diverged from its snapshot');
 }
 function stream(seed){
   return ()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
@@ -124,7 +125,7 @@ digest('board',add=>{
       open:[generic,{...host,expires:time}],leaders:[rival,champion,rival,champion]}
   ])add(board.render({time,...params}));
 });
-if(!baseline)console.log('PASS all six bat sprites and six Battleboard views match 0fe178b exactly');
+if(!baseline)console.log('PASS six original bat sprites and six embedded Battleboard snapshots');
 // Compare the actual sequence of draw calls while using a canvas recorder.
 // No DOM, time source, browser wallet or network is involved.
 digest('field',add=>{
