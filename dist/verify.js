@@ -67,6 +67,33 @@
   const program='3hWGiDjq4RtDDYADhALWMPoDfad9B1J4s3Hr19w5F1HH';
   const example='cac315d4ac826c0edcd17a72efa9a29a6c0393b4f2e254ae567def61828fe1b6';
   const localScope=$('scope').textContent;
+  function isMintSignature(value){
+    if(typeof value!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(value))return false;
+    const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    let n=0n;
+    for(const char of value)n=n*58n+BigInt(alphabet.indexOf(char));
+    return n!==0n&&value.match(/^1*/)[0].length+Math.ceil(n.toString(16).length/2)===64;
+  }
+  async function showTrophy(hash){
+    const ticket=revision;
+    try{
+      const response=await fetch('/api/pvp?trophy='+hash,{redirect:'error',cache:'no-store'});
+      if(!response.ok)return;
+      const {digest,status,signature,assetId}=await response.json();
+      if(ticket!==revision||digest!==hash)return;
+      if(status==='confirmed'&&isMintSignature(signature)){
+        $('mintLink').href='https://explorer.solana.com/tx/'+signature;
+        $('mintLink').hidden=false;
+        if(typeof assetId==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(assetId)){
+          $('assetLink').href='https://solscan.io/token/'+assetId;
+          $('assetLink').hidden=false;
+        }
+      }else if(status==='pending'||status==='queued'){
+        $('mintStatus').textContent=status==='queued'?'Trophy queued':'Trophy mint awaiting confirmation';
+      }else return;
+      $('trophy').hidden=false;
+    }catch{/* Trophy availability is independent of the score check. */}
+  }
   async function rankedEvidence(result,hash){
     const ticket=revision,status=$('authStatus'),link=$('settlement');
     $('turnsLink').href='/api/pvp?turns='+hash;
@@ -150,6 +177,7 @@
     }else duel(record,result);
     showBunts(record,result.bunts);
     if(archive&&['free','sol'].includes(mode)){
+      showTrophy(hash);
       if(mode==='sol'&&record.scoring===3)rankedEvidence(result,hash);
       chainReplay(record,result,hash);
       $('cardLink').hidden=$('metadata').hidden=false;
@@ -195,6 +223,10 @@
     const url=new URL(location.href),digest=file?null:url.searchParams.get('proof');
     const archive=digest!==null;
     $('cardLink').hidden=$('metadata').hidden=$('scoreboard').hidden=$('save').hidden=true;
+    $('trophy').hidden=$('assetLink').hidden=$('mintLink').hidden=true;
+    $('assetLink').removeAttribute('href');
+    $('mintLink').removeAttribute('href');
+    $('mintStatus').textContent='';
     $('scope').textContent=localScope;
     $('settlement').hidden=$('rankedEvidence').hidden=$('chain').hidden=$('wire').hidden=$('explorer').hidden=true;
     $('example').hidden=false;$('recheck').onclick=null;

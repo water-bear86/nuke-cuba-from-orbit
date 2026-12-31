@@ -10,7 +10,7 @@ const {mainnetReplay,example}=require('./mainnet-replay.cjs');
 const {issue}=require('./trophies.cjs');
 const {freeClaim}=require('./free-trophy.cjs');
 const {art}=require('./trophy-art.cjs');
-const {check,checkPlayerWallet,rpc,FEE_ADDRESS}=require('./transfers.cjs');
+const {check,checkPlayerWallet,rpc}=require('./transfers.cjs');
 const bs58=require('bs58').default;
 const origin='https://www.nukecubafromorbit.com';
 const hash=r=>createHash('sha256').update(JSON.stringify(r)).digest('hex');
@@ -35,12 +35,13 @@ function metadata(receipt,digest,bunts=replay(receipt).bunts){
   const badge=bunts[winner],rival=bunts[1-winner];
   const name=trophyName(digest,badge);
   const image=link(digest,'card');
+  const demo=digest===example.digest;
   const label=receipt.forfeit?'by forfeit':victor.score.feet+' to '+other.score.feet+' ft';
   return {
-    name,description:victor.name+' defeated '+other.name+' '+label+'. Recheck the recorded pitches and shots in Final Call.',
+    name,description:(demo?'Exhibition game. ':'')+victor.name+' defeated '+other.name+' '+label+'. Recheck the recorded pitches and shots in Final Call.',
     image,external_url:origin+'/verify.html?proof='+digest,
     attributes:[
-      {trait_type:'Game',value:mode==='sol'?'Ranked':'Free'},
+      {trait_type:'Game',value:demo?'Exhibition':mode==='sol'?'Ranked':'Free'},
       {trait_type:'Winner',value:victor.name},{trait_type:'Innings',value:rounds.length},
       {trait_type:'Winning distance',value:victor.score.feet},
       {trait_type:'Finish',value:receipt.forfeit?'Forfeit':rounds.length===1?'Regulation':'Overtime'},
@@ -51,25 +52,22 @@ function metadata(receipt,digest,bunts=replay(receipt).bunts){
     ],
     ...(receipt.scoring===3&&mode==='sol'?{signed_turns:link(digest,'turns')}:{}),
     properties:{category:'image',files:[{uri:image,type:'image/svg+xml'},{uri:link(digest),type:'application/json'}]},
-    digest,receipt
+    trophy_url:link(digest,'trophy'),digest,receipt
   };
 }
 
-// Minting is an opt-in production worker with its own fee payer. It never
-// shares the referee's key or changes the escrow/settlement instruction.
+// Production can queue a receipt and verify the public transaction. It has
+// no minting key. The existing escrow signer only identifies this referee.
 function configuration(env=process.env){
-  if(env.VERCEL_ENV!=='production'||env.CNFT_ENABLED!=='1')return {};
-  check(env.CNFT_TREE&&env.CNFT_ISSUER_KEY&&env.PVP_REFEREE_KEY,'Trophies unavailable.',503);
+  if(env.VERCEL_ENV!=='production'||env.CNFT_TREE!==require('./publication.cjs').tree)return {};
   const referee=bs58.encode(createPublicKey(createPrivateKey({
     key:Buffer.from(env.PVP_REFEREE_KEY,'base64'),format:'der',type:'pkcs8'
   })).export({type:'spki',format:'der'}).subarray(-32));
-  const issuer=require('./bubblegum.cjs').issuer({tree:env.CNFT_TREE,secret:env.CNFT_ISSUER_KEY,rpc});
-  const roles={referee,house:env.PVP_HOUSE_ADDRESS||FEE_ADDRESS,program:env.PVP_ESCROW_PROGRAM};
-  checkPlayerWallet(issuer.address,roles);
-  return {issuer,roles,free:env.CNFT_FREE_ENABLED==='1'};
+  return {referee};
 }
 
-function results(store,{issuer,roles={},free=false}={}){
+function results(store,{issuer,roles={},free=false,referee,request=rpc}={}){
+  const queue=require('./mint-queue.cjs').queue(store,referee,request);
   async function archive(receipt){
     const {bunts}=replay(receipt);
     const digest=hash(receipt),key='proof-'+digest;
@@ -88,12 +86,16 @@ function results(store,{issuer,roles={},free=false}={}){
     check(proof.receiptDigest===id,'Wrong signed turn record.',409);
     const key='proof-turns-'+id;
     const old=await store.read(key);
-    if(old&&(!payout||old.payout===payout))return;
+    if(old&&(!payout||old.payout===payout)){
+      if(payout)await queue.add(receipt,id,payout);
+      return;
+    }
     await store.update(key,prior=>{
       check(!prior||turns.digest(prior.proof)===turns.digest(proof),'Turn record conflict.',409);
       check(!prior?.payout||!payout||payout===prior.payout,'Payout conflict.',409);
       return {proof,payout:prior?.payout||payout||null};
     });
+    await queue.add(receipt,id,payout);
   }
   async function read(digest){
     check(typeof digest==='string'&&digestPattern.test(digest),'Invalid proof ID.');
@@ -102,11 +104,21 @@ function results(store,{issuer,roles={},free=false}={}){
     return {receipt,bunts:replay(receipt).bunts};
   }
   async function serve(query,res){
-    const kind=['proof','card','metadata','replay','turns','ranked'].find(k=>Object.hasOwn(query,k));
+    if(query.mintQueue==='1'){
+      res.setHeader('Cache-Control','private, no-store');
+      return res.status(200).json(await queue.list());
+    }
+    const kind=['proof','card','metadata','replay','turns','ranked','trophy'].find(k=>Object.hasOwn(query,k));
     const digest=query[kind],{receipt,bunts}=await read(digest);
     res.setHeader('Cache-Control','public, max-age=3600, immutable');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Access-Control-Allow-Origin','*');
+    if(kind==='trophy'){
+      res.setHeader('Cache-Control','private, no-store');
+      const info=await queue.status(receipt,digest);
+      if(info.status==='confirmed')res.setHeader('Cache-Control','public, max-age=3600, immutable');
+      return res.status(200).json(info);
+    }
     if(kind==='turns'||kind==='ranked'){
       res.setHeader('Cache-Control','private, no-store');
       const record=await store.read('proof-turns-'+digest);
@@ -140,13 +152,13 @@ function results(store,{issuer,roles={},free=false}={}){
         await saveTurns(data.receipt,data.turnProof,data.paid);
         delete data.turnProof;
       }
-      if(issuer){
+      if(issuer||referee){
         const saved=await store.read('trophy-'+data.receipt.id);
         if(saved&&saved.digest===data.digest){
           data.trophy={signature:saved.signature,status:saved.status};
         }else if(!saved){
           if(data.mode==='free'&&free&&data.seat===data.winner)data.canClaimTrophy=true;
-          if(data.mode==='sol'&&data.paid&&!data.refunded)data.trophyQueued=true;
+          if(data.mode==='sol'&&data.receipt.scoring===3&&data.paid&&!data.refunded)data.trophyQueued=true;
         }
       }
     }catch{console.warn('Match proof archive unavailable')}
@@ -157,7 +169,8 @@ function results(store,{issuer,roles={},free=false}={}){
     checkPlayerWallet(owner,roles);
     const {digest,bunts}=await archive(receipt);
     const name=trophyName(digest,bunts[receipt.winner]);
-    return issue({store,issuer,id:receipt.id,digest,owner,uri:link(digest,'metadata'),name});
+    const resultMemo=require('./publication.cjs').resultMemo(receipt,digest);
+    return issue({store,issuer,id:receipt.id,digest,owner,uri:link(digest,'metadata'),name,resultMemo});
   }
   async function claim(body,id,now){
     check(free&&issuer,'Free trophies are offline.',503);
@@ -209,10 +222,11 @@ function results(store,{issuer,roles={},free=false}={}){
   async function refresh(digest){
     const {receipt}=await read(digest);
     const saved=await store.read('trophy-'+receipt.id);
+    if(!saved&&referee)return queue.status(receipt,digest);
     check(saved&&saved.digest===digest,'No trophy submitted.',404);
     if(saved.status==='pending'&&issuer)return offer({receipt,owner:saved.owner});
     return {status:saved.status,signature:saved.signature};
   }
-  return {present,serve,claim,settle,refresh,ranked};
+  return {present,serve,claim,settle,refresh,ranked,complete:queue.complete};
 }
 module.exports={results,configuration,metadata,verifyMatch};

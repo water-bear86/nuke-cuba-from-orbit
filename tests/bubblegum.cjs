@@ -5,7 +5,7 @@ const {issuer}=load('./bubblegum.cjs');
 const {GENESIS}=load('./transfers.cjs');
 const {createUmi}=load('@metaplex-foundation/umi-bundle-defaults');
 const {mplBubblegum,findTreeConfigPda,getTreeConfigAccountDataSerializer,Version,DecompressibleState,
-  MPL_BUBBLEGUM_PROGRAM_ID,getMintV2InstructionDataSerializer,AssetDataSchema}=load('@metaplex-foundation/mpl-bubblegum');
+  MPL_BUBBLEGUM_PROGRAM_ID,getMintV2InstructionDataSerializer}=load('@metaplex-foundation/mpl-bubblegum');
 const bs58=load('bs58').default;
 const umi=createUmi('https://rpc.invalid').use(mplBubblegum());
 const mintKey=umi.eddsa.generateKeypair();
@@ -16,6 +16,7 @@ const info={treeCreator:random(),treeDelegate:address,isPublic:false,version:Ver
   totalMintCapacity:16384n,numMinted:10n,isDecompressible:DecompressibleState.Disabled};
 let genesis=GENESIS,txStatus=null,program=MPL_BUBBLEGUM_PROGRAM_ID,signed;
 const sent=[];
+const simulation={err:null,fee:5000,accounts:[{lamports:1000000}]};
 async function rpc(method,params){
   switch(method){
     case 'getGenesisHash':return genesis;
@@ -25,6 +26,10 @@ async function rpc(method,params){
       return {value:{owner:program,data:[bytes.toString('base64'),'base64']}};
     }
     case 'getLatestBlockhash':return {value:{blockhash,lastValidBlockHeight:12345}};
+    case 'simulateTransaction':
+      assert.deepEqual(params,[signed.wire,{encoding:'base64',sigVerify:true,
+        commitment:'confirmed',accounts:{encoding:'base64',addresses:[address]}}]);
+      return {value:simulation};
     case 'sendTransaction':
       assert.equal(params[1].encoding,'base64');
       sent.push(params[0]);return signed.signature;
@@ -39,7 +44,9 @@ async function rpc(method,params){
   const service=issuer(args);
   assert.equal(service.address,address);
   const data={owner,uri:'https://example.org/result.json',name:'Proof of Bunt',digest:'00abcdef'.repeat(8)};
+  data.resultMemo='NCFO3:result:'+data.digest+':24:0';
   signed=await service.prepare(data);
+  assert.equal(await service.simulate(signed),simulation);
   assert.equal(sent.length,0);
   const bytes=Buffer.from(signed.wire,'base64');
   const tx=umi.transactions.deserialize(new Uint8Array(bytes));
@@ -47,16 +54,19 @@ async function rpc(method,params){
   assert.equal(bs58.encode(tx.signatures[0]),signed.signature);
   const {accounts,instructions}=tx.message;
   assert.equal(tx.message.blockhash,blockhash);
-  assert.equal(instructions.length,1);
+  assert.equal(instructions.length,2);
   assert.equal(tx.signatures.length,1);
-  const [ix]=instructions,metas=ix.accountIndexes.map(i=>accounts[i]);
+  const [memo,ix]=instructions,metas=ix.accountIndexes.map(i=>accounts[i]);
+  assert.equal(accounts[memo.programIndex],'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+  assert.equal(memo.accountIndexes.length,0);
+  assert.equal(Buffer.from(memo.data).toString(),data.resultMemo);
   assert.equal(accounts[ix.programIndex],MPL_BUBBLEGUM_PROGRAM_ID);
   assert.deepEqual([metas[0],metas[1],metas[2],metas[4],metas[5],metas[6],metas[13]],
     [config,address,address,owner,owner,tree,address]);
   const [mint]=getMintV2InstructionDataSerializer().deserialize(ix.data);
   assert.deepEqual(mint.discriminator,[120,121,23,146,173,110,199,205]);
-  assert.equal(mint.assetDataSchema.value,AssetDataSchema.Binary);
-  assert.equal(Buffer.from(mint.assetData.value).toString('hex'),data.digest);
+  assert.equal(mint.assetDataSchema.__option,'None');
+  assert.equal(mint.assetData.__option,'None');
   assert.equal(mint.metadata.isMutable,false);
   assert.equal(mint.metadata.sellerFeeBasisPoints,0);
   assert.equal(mint.metadata.uri,data.uri);
@@ -73,6 +83,10 @@ async function rpc(method,params){
   bytes[bytes.length-3]^=1;
   await assert.rejects(service.send({...signed,wire:bytes.toString('base64')}),/mismatch/);
   await assert.rejects(service.prepare({...data,digest:'n/a'}),/digest/);
+  for(const resultMemo of [null,'x'+data.resultMemo,'NCFO3:result:other',data.resultMemo+'é',
+      data.resultMemo.padEnd(401,'a')]){
+    await assert.rejects(service.prepare({...data,resultMemo}),/memo/);
+  }
   await assert.rejects(service.prepare({...data,name:'🎮'.repeat(9)}),/name/);
   await assert.rejects(service.prepare({...data,uri:'http://unsafe.invalid'}),/URI/);
   for(const [key,bad,error] of [['version',Version.V1,/private/],['isPublic',true,/private/],
@@ -83,9 +97,10 @@ async function rpc(method,params){
   program=random();
   await assert.rejects(service.prepare(data),/configuration/);
   genesis='other';
+  await assert.rejects(service.simulate(signed),/Mainnet/);
   await assert.rejects(service.prepare(data),/Mainnet/);
   await assert.rejects(service.send(signed),/Mainnet/);
   await assert.rejects(service.status(signed.signature),/Mainnet/);
   assert.equal(sent.length,2);
-  console.log('PASS offline Bubblegum V2 signed mint, winner ownership, binary digest, private tree, exact retry and finalized status');
+  console.log('PASS offline Bubblegum V2 signed result memo and mint, simulation, winner ownership, private tree, exact retry and finalized status');
 })().catch(e=>{console.error(e);process.exitCode=1});

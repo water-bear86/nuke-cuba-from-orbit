@@ -74,12 +74,45 @@ const offline=()=>{throw Error('Unexpected request')};
   });
   const digest=hash(duel);
   const archived=record=>async url=>{
+    if(url==='/api/pvp?trophy='+digest)return Response.json({digest,status:'unavailable'});
     assert.equal(url,'/api/pvp?proof='+digest);
     return Response.json({receipt:record,digest});
   };
   await page('?proof='+digest,archived(duel),({$,state})=>{
     assert.equal(state(),'pass');
     assert.equal($('source').textContent,'Archived result');
+    assert.equal($('trophy').hidden,true);
+  });
+  const trophyUrl='/api/pvp?trophy='+digest;
+  const minted={digest,status:'confirmed',signature:'3'.repeat(88)};
+  for(const [data,visible] of [[minted,true],[{...minted,digest:'0'.repeat(64)},false],
+    [{...minted,signature:'3'.repeat(80)},false],[{...minted,signature:'../bad'},false],
+    [{...minted,status:'pending'},false],[{...minted,status:'queued'},false],
+    [{...minted,status:'failed'},false],[null,false]]){
+    const fetcher=async url=>{
+      if(url!==trophyUrl)return archived(duel)(url);
+      if(!data)throw Error('Offline');
+      return Response.json(data);
+    };
+    await page('?proof='+digest,fetcher,async({$,state})=>{
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(state(),'pass');
+      assert.equal($('mintLink').hidden,!visible);
+      assert.equal($('mintLink').getAttribute('href'),visible?'https://explorer.solana.com/tx/'+minted.signature:null);
+      assert.equal($('trophy').hidden,!(visible||['pending','queued'].includes(data?.status)));
+    });
+  }
+  let reply;
+  const delayed=new Promise(resolve=>{reply=resolve});
+  await page('?proof='+digest,url=>url===trophyUrl?delayed:archived(duel)(url),async({w,$,wait})=>{
+    w.history.replaceState(null,'','/verify.html'+fragment(practice));
+    w.dispatchEvent(new w.Event('hashchange'));
+    await wait();
+    reply(Response.json(minted));
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal($('hash').textContent,hash(practice));
+    assert.equal($('trophy').hidden,true);
+    assert.equal($('mintLink').hasAttribute('href'),false);
   });
   await page('?proof='+digest,archived({...duel,id:'cd'.repeat(12)}),({$,state,calls})=>{
     assert.equal(state(),'error');

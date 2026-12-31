@@ -2,11 +2,13 @@
 // Server only. This signer pays for one Bubblegum mint, never for escrow.
 // Umi builds and signs locally. Every network request goes through the host RPC.
 const {createUmi}=require('@metaplex-foundation/umi-bundle-defaults');
-const {keypairIdentity,publicKey,none,some}=require('@metaplex-foundation/umi');
+const {keypairIdentity,publicKey,none,transactionBuilder}=require('@metaplex-foundation/umi');
 const {mplBubblegum,mintV2,findTreeConfigPda,getTreeConfigAccountDataSerializer,
-  MPL_BUBBLEGUM_PROGRAM_ID,Version,AssetDataSchema}=require('@metaplex-foundation/mpl-bubblegum');
+  MPL_BUBBLEGUM_PROGRAM_ID,Version}=require('@metaplex-foundation/mpl-bubblegum');
 const bs58=require('bs58').default;
 const {GENESIS}=require('./transfers.cjs');
+const {validMemo}=require('./trophies.cjs');
+const memoProgram=publicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
 
 function ensure(ok,message){
   if(!ok)throw Error(message);
@@ -35,25 +37,34 @@ function issuer({tree,secret,rpc}){
     ensure([entry.treeCreator,entry.treeDelegate].includes(address),'Unauthorized trophy issuer.');
     ensure(entry.numMinted<entry.totalMintCapacity,'Trophy tree is full.');
   }
-  async function prepare({owner,uri,name,digest}){
+  async function prepare({owner,uri,name,digest,resultMemo}){
     const leafOwner=publicKey(owner);
     ensure(typeof digest==='string'&&/^[0-9a-f]{64}$/i.test(digest),'Invalid receipt digest.');
+    ensure(validMemo(resultMemo,digest),'Invalid trophy result memo.');
     ensure(typeof name==='string'&&name.trim()&&Buffer.byteLength(name)<=32,'Invalid trophy name.');
     ensure(typeof uri==='string'&&Buffer.byteLength(uri)<=200&&URL.canParse(uri)&&
       new URL(uri).protocol==='https:','Invalid metadata URI.');
     await mainnet();
     await checkTree();
     const {value}=await rpc('getLatestBlockhash',[{commitment:'finalized'}]);
-    const tx=await mintV2(umi,{
+    // A single signature covers the public result and the immutable trophy.
+    const memo={instruction:{programId:memoProgram,keys:[],data:Buffer.from(resultMemo)},
+      signers:[],bytesCreatedOnChain:0};
+    const mint=mintV2(umi,{
       merkleTree,leafOwner,leafDelegate:leafOwner,treeCreatorOrDelegate:umi.identity,
       metadata:{name,uri,sellerFeeBasisPoints:0,isMutable:false,collection:none(),
-        creators:[{address,verified:true,share:100}]},
-      assetData:some(new Uint8Array(Buffer.from(digest,'hex'))),
-      assetDataSchema:some(AssetDataSchema.Binary)
-    }).addRemainingAccounts({signer:umi.identity,isWritable:false})
+        creators:[{address,verified:true,share:100}]}
+    }).addRemainingAccounts({signer:umi.identity,isWritable:false});
+    const tx=await transactionBuilder([memo]).add(mint)
       .setBlockhash(value.blockhash).buildAndSign(umi);
     return {wire:Buffer.from(umi.transactions.serialize(tx)).toString('base64'),
       signature:bs58.encode(tx.signatures[0])};
+  }
+  async function simulate({wire}){
+    await mainnet();
+    const {value}=await rpc('simulateTransaction',[wire,{encoding:'base64',sigVerify:true,
+      commitment:'confirmed',accounts:{encoding:'base64',addresses:[address]}}]);
+    return value;
   }
   async function send({wire,signature}){
     // Retrying a persisted mint must never change its blockhash or resign it.
@@ -61,8 +72,11 @@ function issuer({tree,secret,rpc}){
     ensure(bytes.length<=1232&&bytes.toString('base64')===wire,'Invalid mint bytes.');
     const tx=umi.transactions.deserialize(new Uint8Array(bytes));
     const {accounts,instructions}=tx.message;
-    const [ix]=instructions;
-    ensure(tx.signatures.length===1&&accounts[0]===address&&instructions.length===1&&
+    const [note,ix]=instructions;
+    const text=Buffer.from(note?.data||[]).toString('utf8');
+    ensure(tx.signatures.length===1&&accounts[0]===address&&instructions.length===2&&
+      accounts[note.programIndex]===memoProgram&&note.accountIndexes.length===0&&
+      /^[ -~]{1,400}$/.test(text)&&text.startsWith('NCFO3:result:')&&/[0-9a-f]{64}/i.test(text)&&
       accounts[ix.programIndex]===MPL_BUBBLEGUM_PROGRAM_ID&&accounts[ix.accountIndexes[0]]===config&&
       accounts[ix.accountIndexes[6]]===merkleTree&&bs58.encode(tx.signatures[0])===signature&&
       bytes.equals(Buffer.from(umi.transactions.serialize(tx)))&&
@@ -79,6 +93,6 @@ function issuer({tree,secret,rpc}){
     if(tx?.confirmationStatus!=='finalized'||tx.err===undefined)return 'pending';
     return tx.err===null?'confirmed':'failed';
   }
-  return {address,prepare,send,status};
+  return {address,prepare,simulate,send,status};
 }
 module.exports={issuer};

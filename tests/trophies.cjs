@@ -7,6 +7,7 @@ const id='ab'.repeat(12),key='trophy-'+id;
 const owner=bs58.encode(Buffer.alloc(32,12));
 const other=bs58.encode(Buffer.alloc(32,22));
 const args={id,owner,digest:'01'.repeat(32),name:'Proof of Bunt',uri:'https://example.org/receipt.json'};
+args.resultMemo='NCFO3:result:'+args.digest+':24:0';
 
 // No RPC or real signer. Different candidate signatures make races observable.
 function mockTx(n){
@@ -47,17 +48,18 @@ function setup(){
   const first=await Promise.all(Array.from({length:12},()=>run()));
   const {signature,wire}=rows.get(key);
   assert(prepared.length>1,'exercise create collisions');
-  assert.deepEqual(prepared[0],{owner,uri:args.uri,name:args.name,digest:args.digest});
+  assert.deepEqual(prepared[0],{owner,uri:args.uri,name:args.name,digest:args.digest,resultMemo:args.resultMemo});
   for(const result of first)assert.deepEqual(result,{signature,status:'pending'});
   assert.deepEqual(sent,[{signature,wire,durable:true}]);
   assert.equal(new Set(queried).size,1);
   const starts=prepared.length;
-  for(const change of [{owner:other},{digest:'02'.repeat(32)}]){
+  for(const change of [{owner:other},{digest:'02'.repeat(32),resultMemo:'NCFO3:result:'+'02'.repeat(32)}]){
     await assert.rejects(run(change),{status:409});
   }
   await assert.rejects(run({id:'../'+id}),{status:400});
   await assert.rejects(run({owner:''}),{status:400});
   await assert.rejects(run({digest:''}),{status:400});
+  await assert.rejects(run({resultMemo:'NCFO3:result:bad'}),{status:400});
   rows.get(key).nextSend=0;
   issuer.state='unknown';
   assert.deepEqual(await run(),first[0]);

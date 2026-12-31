@@ -84,10 +84,11 @@ const res={setHeader(){},status(n){assert.equal(n,200);return this},send:v=>v,js
   assert.throws(()=>verifyMatch({...receipt,forfeit:{ended:now,deadline:now}}));
   await store.create(BOOK,{rooms:{[id]:room}});
   await proofs.settle();assert.equal(seen.length,1);
-  const {accounts,instructions:[ix]}=seen[0].message;
+  const {accounts,instructions:[memo,ix]}=seen[0].message;
   const [mint]=getMintV2InstructionDataSerializer().deserialize(ix.data);
   assert.equal(accounts[ix.accountIndexes[4]],wallet);
-  assert.equal(Buffer.from(mint.assetData.value).toString('hex'),digest);
+  assert.equal(mint.assetData.__option,'None');
+  assert(Buffer.from(memo.data).toString().includes('sha256='+digest));
   const url=new URL(mint.metadata.uri);
   assert.equal(url.searchParams.get('metadata'),digest);
   const meta=await proofs.serve({metadata:digest},res);

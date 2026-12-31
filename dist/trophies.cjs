@@ -24,10 +24,16 @@ function signed({wire,signature}){
   }catch{return false}
 }
 
-async function issue({store,issuer,id,digest,owner,uri,name}){
+function validMemo(text,digest){
+  return typeof text==='string'&&text.length<=400&&text.startsWith('NCFO3:result:')&&
+    !/[^ -~]/.test(text)&&text.includes(digest);
+}
+
+async function issue({store,issuer,id,digest,owner,uri,name,resultMemo}){
   check(typeof id==='string'&&/^[0-9a-f]{24}$/.test(id)&&
     typeof digest==='string'&&/^[0-9a-f]{64}$/.test(digest)&&
     typeof owner==='string'&&isAddress(owner),'Invalid trophy record.',400);
+  check(validMemo(resultMemo,digest),'Invalid trophy result memo.',400);
   const key='trophy-'+id;
   const bind=(value,expected)=>{
     check(value&&value.id===id&&value.digest===digest&&value.owner===owner&&
@@ -41,7 +47,7 @@ async function issue({store,issuer,id,digest,owner,uri,name}){
   if(saved==null){
     // Concurrent prepares are harmless. Only one signed transaction can ever
     // win create, and no process may send its own losing candidate.
-    const tx=await issuer.prepare({owner,uri,name,digest});
+    const tx=await issuer.prepare({owner,uri,name,digest,resultMemo});
     check(tx&&signed(tx),'Invalid signed trophy.');
     const candidate={id,digest,owner,status:'pending',signature:tx.signature,wire:tx.wire};
     try{
@@ -87,4 +93,4 @@ async function issue({store,issuer,id,digest,owner,uri,name}){
   }
   return view(claimed);
 }
-module.exports={issue};
+module.exports={issue,validMemo};

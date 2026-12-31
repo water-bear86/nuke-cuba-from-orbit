@@ -41,7 +41,7 @@ module.exports=async function pvp(req,res){
   res.setHeader('Cache-Control','private, no-store');
   try{
     if(req.method==='GET'){
-      if(['proof','metadata','card','replay','turns','ranked'].some(k=>Object.hasOwn(req.query||{},k)))return await proofs.serve(req.query,res);
+      if(['proof','metadata','card','replay','turns','ranked','trophy','mintQueue'].some(k=>Object.hasOwn(req.query||{},k)))return await proofs.serve(req.query,res);
       check(process.env.CRON_SECRET&&req.headers.authorization==='Bearer '+process.env.CRON_SECRET,'Private route.',401);
       const hill=await run({action:'tick'},'cron');
       try{await proofs.settle()}catch{console.warn('Trophy processing deferred')}
@@ -51,6 +51,10 @@ module.exports=async function pvp(req,res){
     check(req.method==='POST','Use POST.',405);
     check(req.headers['content-type']?.startsWith('application/json'),'Expected JSON.');
     check(!req.headers.origin||new URL(req.headers.origin).host===req.headers.host,'Wrong origin.',403);
+    if(production&&req.body?.action==='publishTrophy'){
+      check(JSON.stringify(req.body).length<=512,'Invalid trophy confirmation.');
+      return res.status(200).json(await proofs.complete(req.body.digest,req.body.signature));
+    }
     const token=req.headers['x-player'];
     check(typeof token==='string'&&/^[a-f0-9]{64}$/.test(token),'Open a new session.');
     const body=req.body;

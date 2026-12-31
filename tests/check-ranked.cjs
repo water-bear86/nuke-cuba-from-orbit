@@ -10,6 +10,10 @@ const bs58=load('bs58').default;
 const turns=load('./turn-proof.cjs');
 const {call}=load('./orbital.js');
 const {checkRanked}=require('../scripts/check-ranked.cjs');
+const {publication,tree,issuer,origin}=load('./publication.cjs');
+const {queue}=load('./mint-queue.cjs');
+const {results}=load('./results.cjs');
+const {mock}=require('node:test');
 const pair=()=>{
   const {privateKey,publicKey}=generateKeyPairSync('ed25519');
   return {wallet:bs58.encode(publicKey.export({format:'der',type:'spki'}).subarray(-32)),privateKey};
@@ -82,6 +86,68 @@ const pair=()=>{
   const changed=structuredClone(proof);
   changed.turns[0][1][0][1]='left';
   await assert.rejects(verify({proof:changed}),/signature/);
+
+  // The winner, payout reference and public result all come from the signed game.
+  const digest=proof.receiptDigest,record={receipt,proof,payout};
+  const spec=await publication(digest,record,ref.wallet,rpc);
+  assert.equal(spec.owner,b.wallet);
+  assert.equal(spec.id,id);
+  assert.equal(spec.digest,digest);
+  assert.equal(spec.uri,origin+'/api/pvp?metadata='+digest);
+  assert.equal(spec.name,'Proof of Bunt #'+digest.slice(0,10).toUpperCase());
+  assert.equal(spec.resultMemo,'NCFO3:result:ranked:'+id+':feet=0-24:winner=guest:innings=1:'+
+    'finish=distance:bunts=1:sha256='+digest+':tx='+payout);
+  await assert.rejects(publication(digest,record,a.wallet,rpc),/Wrong referee/);
+  await assert.rejects(publication(digest,{...record,payout:null},ref.wallet,rpc),/No ranked payout/);
+  await assert.rejects(publication(digest,{...record,proof:changed},ref.wallet,rpc),/signature/);
+
+  const rows=new Map();
+  const store={
+    async read(k){return structuredClone(rows.get(k))},
+    async create(k,v){assert(!rows.has(k));rows.set(k,structuredClone(v))},
+    async update(k,fn){
+      const v=await fn(await this.read(k));
+      rows.set(k,structuredClone(v));return v;
+    }
+  };
+  const jobs=queue(store,ref.wallet,rpc);
+  const archive=results(store,{referee:ref.wallet,request:rpc});
+  const paidView={mode:'sol',turnProof:proof,receipt,paid:payout};
+  await archive.present({...paidView,paid:null});
+  await jobs.add({...receipt,scoring:2},digest,payout);
+  await jobs.add({...receipt,mode:'free'},digest,payout);
+  assert.deepEqual((await jobs.list()).digests,[]);
+  assert.equal((await jobs.status(receipt,digest)).status,'unavailable');
+  assert.equal((await archive.present({...paidView})).trophyQueued,true);
+  assert.deepEqual(await jobs.list(),{referee:ref.wallet,issuer,tree,digests:[digest]});
+  await jobs.add(receipt,digest,payout);
+  assert.deepEqual((await jobs.list()).digests,[digest]);
+  assert.deepEqual(await jobs.status(receipt,digest),{digest,status:'queued'});
+  await assert.rejects(jobs.complete(digest,'bad'),/Invalid mint confirmation/);
+  const signature=bs58.encode(Buffer.alloc(64,13));
+  await assert.rejects(jobs.complete(digest,signature),/Finalized mint unavailable/);
+  assert.deepEqual((await jobs.list()).digests,[digest]);
+  assert.equal((await jobs.status(receipt,digest)).status,'queued');
+  assert(!rows.has('trophy-'+id));
+
+  // Only the Bubblegum lookup is mocked. The signed escrow transactions and
+  // every move still pass through the full independent verifier on callback.
+  const mint={signature,assetId:pair().wallet,slot:130};
+  const reader=mock.method(load('./mint-read.cjs'),'readMint',async args=>{
+    assert.deepEqual(args,{...spec,signature,tree,issuer,rpc});
+    return mint;
+  });
+  try{
+    const confirmed={digest,status:'confirmed',...mint};
+    assert.deepEqual(await archive.complete(digest,signature),confirmed);
+    assert.equal(reader.mock.callCount(),1);
+    assert.equal(rows.get('trophy-'+id).owner,b.wallet);
+    assert.deepEqual(await jobs.status(receipt,digest),confirmed);
+    await jobs.add(receipt,digest,payout);
+    assert.deepEqual((await jobs.list()).digests,[]);
+    await assert.rejects(jobs.complete(digest,signature),/Unknown trophy request/);
+  }finally{reader.mock.restore()}
+  console.log('PASS ranked result publication, payout eligibility, queue deduplication and mint confirmation');
   const tx=responses.get(payout);
   tx.meta.postBalances[0]--;
   await assert.rejects(verify(),/amounts/);
