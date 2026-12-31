@@ -20,7 +20,7 @@ class ChallengeLobby {
       if(!button||button.disabled)return;
       this.run(rev=>this.fight(button,rev));
     });
-    this.play=play;this.home=home;this.version=0;
+    this.play=play;this.home=home;this.version=0;this.actionCount=0;
     document.getElementById('leaveHill').onclick=home;
   }
   read(key){try{return localStorage.getItem('fudel.pvp.'+key)}catch{return null}}
@@ -31,6 +31,7 @@ class ChallengeLobby {
     if(location.search.includes('duel=')||location.search.includes('pvp='))history.replaceState(null,'',location.pathname);
   }
   async request(action,data={}){
+    const rev=this.version,actionCount=this.actionCount;
     if(!this.token){
       this.token=this.read('token')||Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
       this.save('token',this.token);
@@ -38,9 +39,24 @@ class ChallengeLobby {
     const response=await fetch('/api/pvp',{method:'POST',headers:{'Content-Type':'application/json','X-Player':this.token},
       body:JSON.stringify({action,...data,...(data.mode==='sol'?{network:'solana:mainnet'}:{})}),signal:AbortSignal.timeout(16000)});
     const value=await response.json().catch(()=>({error:'PvP needs the online server.'}));
-    if(value.time)this.offset=value.time-Date.now();
-    if(!response.ok||value.error)throw Error(value.error||'Connection failed. Try again.');
+    if(!response.ok||value.error){
+      const busy=response.status===409&&(value.code==='PVP_BUSY'||value.error==='Someone else just finished. Retry.');
+      const message=busy?'The match is updating. Check the board before trying again.':value.error;
+      throw Object.assign(Error(message||'Connection failed. Try again.'),{status:response.status,busy});
+    }
+    if(value.time&&this.version===rev&&this.actionCount===actionCount)this.offset=value.time-Date.now();
     return value;
+  }
+  // Only the first view load lacks a poll to recover from storage contention.
+  // Never replay a wallet request, an entry, a pitch or a swing here.
+  async initialView(rev,room){
+    const read=()=>room?this.request('status',{room}):this.request('lobby');
+    try{return await read()}
+    catch(e){
+      if(!e.busy||rev!==this.version)throw e;
+      await new Promise(resolve=>setTimeout(resolve,300+Math.random()*400));
+      if(rev===this.version)return read();
+    }
   }
   show(title,body,buttons=[]){
     this.stopWatching?.();
@@ -55,6 +71,8 @@ class ChallengeLobby {
     this.el.scrollTop=0;
   }
   async run(fn){
+    if(this.busy===this.version)return;
+    this.actionCount++;
     const rev=this.version;this.busy=rev;
     const buttons=this.card.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled)');
     const hint=this.card.querySelector('#boardStatus')||this.card.querySelector('#hint');
@@ -67,9 +85,12 @@ class ChallengeLobby {
     if(!/^[a-f0-9]{24}$/.test(code))code='';
     this.show('PvP','<p>Calling the dugout…</p>',[['Retry',()=>this.open(code)],['Title screen',this.home]]);
     this.run(async rev=>{
-      let info=await this.request('lobby');
+      let info=await this.initialView(rev);
       if(rev!==this.version)return;
-      if(!code&&info.enabled&&info.session&&!info.me)info=await this.request('heartbeat',{mode:'sol'});
+      if(!code&&info.enabled&&info.session&&!info.me){
+        try{info=await this.request('heartbeat',{mode:'sol'})}
+        catch(e){if(!e.busy)throw e} // Keep the lobby visible until the next presence check.
+      }
       if(rev!==this.version)return;
       this.info=info;
       if(code)await this.status(code,rev);
@@ -81,13 +102,36 @@ class ChallengeLobby {
     return String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
   }
   follow(end,refresh,period=7000){
-    const rev=this.version;
+    const rev=this.version,hint=this.card.querySelector('#hint');
+    let failures=0,notice='';
     const poll=async()=>{
       if(rev!==this.version)return;
       if(!document.hidden&&this.busy!==rev){
-        try{await refresh(rev)}catch{if(this.version===rev)this.card.querySelector('#hint').textContent='Reconnecting…'}
+        const count=this.actionCount;
+        try{
+          await refresh(rev,count);
+          // Unchanged snapshots skip rendering. Remove only our own stale notice.
+          if(rev===this.version&&notice&&hint.textContent===notice)hint.textContent='';
+          failures=0;
+        }catch(e){
+          if(rev!==this.version)return;
+          if(count===this.actionCount){
+            const terminal=!e.busy&&[400,401,403,404,409,410].includes(e.status);
+            if(terminal){
+              clearInterval(this.clock);
+              hint.textContent=e.message;
+              return;
+            }
+            failures++;
+            if((!hint.textContent||hint.textContent===notice)&&!this.card.querySelector('.nameSlot input:focus')){
+              notice=e.busy?'Updating match…':'Reconnecting…';
+              hint.textContent=notice;
+            }
+          }
+        }
       }
-      if(this.version===rev)this.timer=setTimeout(poll,period);
+      const delay=failures?Math.min(15000,period*2**Math.min(failures-1,3))+Math.random()*500:period;
+      if(this.version===rev)this.timer=setTimeout(poll,delay);
     };
     this.timer=setTimeout(poll,period);
     if(end)this.clock=setInterval(()=>{
@@ -156,9 +200,9 @@ class ChallengeLobby {
     this.show(hill?'KING OF THE HILL':'BATTLEBOARD',
       hill?plan.body:Battleboard.render({...info,stake:this.stake}),
       plan.buttons.map(([action,label,style])=>[label,actions[action],style]));
-    this.follow(null,async rev=>{
+    this.follow(null,async (rev,count=this.actionCount)=>{
       const fresh=await this.refreshBoard();
-      if(this.version!==rev||this.busy===rev)return;
+      if(this.version!==rev||this.busy===rev||this.actionCount!==count)return;
       this.info=fresh;
       if(this.card.querySelector('input:focus,select:focus,input[aria-invalid="true"]'))return;
       if(Orbital.call('rooms.changed',{previous:info,fresh,hill})){
@@ -532,7 +576,7 @@ class ChallengeLobby {
     }
   }
   async status(id,rev){
-    const data=await this.request('status',{room:id});
+    const data=await this.initialView(rev,id);
     if(this.version===rev)await this.next(data,null,null,true);
   }
   async claimTrophy(data){
@@ -577,9 +621,9 @@ class ChallengeLobby {
     const link=this.card.querySelector('input');if(link)link.value=invite;
     const time=this.card.querySelector('time');if(time)time.textContent=this.remaining(plan.end);
     // Never retain a consumed intent, even if the wallet rejects the prompt.
-    if(plan.period)this.follow(plan.end,async rev=>{
+    if(plan.period)this.follow(plan.end,async (rev,count=this.actionCount)=>{
       const fresh=await this.request('status',{room:id,mode});
-      if(this.version!==rev||this.busy===rev)return;
+      if(this.version!==rev||this.busy===rev||this.actionCount!==count)return;
       await this.next(fresh,plan.retain?intent:null,data);
     },plan.period);
     if(plan.prompt)this.run(rev=>this.sign(data,rev));

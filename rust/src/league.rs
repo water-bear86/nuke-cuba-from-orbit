@@ -132,6 +132,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn poll_skips_presence_cleanup_but_checks_access_and_deadlines() {
+        let mut book = board::empty();
+        let key = "e".repeat(24);
+        book["rooms"][&key] = json!({"phase":"sign","expires":500,
+            "players":[{"id":"alice"}],"target":{"owner":"bob"},"funding":{"checkAt":400}});
+        book["online"]["gone"] = json!({"until":100});
+        let poll = |id: &str, now: u64| {
+            matches::apply(json!({"book":book,"id":id,"now":now,
+                "body":{"action":"status","room":key}}))
+        };
+        let mut result = poll("alice", 350).unwrap();
+        assert!(result["effect"].is_null());
+        assert_eq!(result["book"]["at"], 350);
+        result["book"]["at"] = book["at"].clone();
+        assert_eq!(result["book"], book);
+        assert!(poll("outsider", 351).unwrap_err().starts_with("403:"));
+        assert_eq!(poll("alice", 400).unwrap()["effect"], "check");
+        let closed = poll("alice", 500).unwrap();
+        assert_eq!(closed["book"]["rooms"][&key]["phase"], "closed");
+        assert!(closed["book"]["online"]["gone"].is_null());
+    }
+
+    #[test]
+    fn concurrent_heartbeats_share_the_lease_and_expired_sessions_stay_offline() {
+        let mut book = board::empty();
+        board::presence(
+            &mut book,
+            "i",
+            0,
+            &json!("token"),
+            Some(("wallet", "Player")),
+        );
+        let pulse = |now: u64| {
+            matches::apply(json!({"book":book,"id":"i","now":now,
+                "body":{"action":"heartbeat"}}))
+            .unwrap()["book"]
+                .clone()
+        };
+        assert_eq!(pulse(100)["online"], book["online"]);
+        let renewed = pulse(41_000);
+        assert_eq!(renewed["online"]["i"]["until"], ONLINE + 41_000);
+        assert_eq!(renewed["online"]["i"]["id"], "token");
+        assert!(pulse(SESSION)["online"]["i"].is_null());
+    }
+
+    #[test]
     fn finalization_is_idempotent_and_preserves_unrelated_state() {
         let mut book = board::empty();
         book["rooms"]["r"] = json!({"phase":"final","expires":9000,"stake":rules::MIN,

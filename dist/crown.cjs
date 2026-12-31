@@ -113,10 +113,16 @@ function league(store,bank,clock){
     const lobby=book=>({...hillView(book,id),enabled:available,turnProof:3,feeWallet:bank?.house});
     const uid=token(12);
     if(action==='board'||action==='tick'){
-      let book=call('league.read',{book:await store.read(BOOK),bank:config,now:clock()});
-      if(!book)book=await store.update(BOOK,current=>call('league.apply',{
-        book:current,bank:config,now:clock(),reignId:uid
-      }).book);
+      const snapshot=await store.read(BOOK);
+      let book=call('league.read',{book:snapshot,bank:config,now:clock()});
+      if(!book){
+        const refresh=current=>call('league.apply',{book:current,bank:config,now:clock(),reignId:uid}).book;
+        // A lobby read can hide expired offers without taking the write lock.
+        // Only committed transitions may issue a new crown or authorize payment.
+        const projection=refresh(snapshot);
+        if(action==='board'&&projection.total===snapshot.total)return lobby(projection);
+        book=await store.update(BOOK,refresh);
+      }
       if(action==='tick'&&bank)book=await drain(book);
       return lobby(book);
     }

@@ -51,7 +51,7 @@ fn config(book: &V, bank: &V) -> Outcome<()> {
 
 pub(super) fn read(mut a: V) -> Outcome {
     let mut book = a["book"].take();
-    let now = number(&a["now"]);
+    let now = number(&a["now"]).max(number(&book["at"]));
     if book.is_null() {
         book = board::empty()
     } else {
@@ -60,7 +60,7 @@ pub(super) fn read(mut a: V) -> Outcome {
     if entries(&book["rooms"]).any(|(_, r)| board::due(r, now)) {
         return Ok(V::Null);
     }
-    book["at"] = number(&book["at"]).max(now).into();
+    book["at"] = now.into();
     Ok(book)
 }
 
@@ -390,8 +390,22 @@ pub(super) fn apply(mut a: V) -> Outcome {
         }
         config(&book, &a["bank"])?;
     }
-    let now = board::reconcile(&mut book, number(&a["now"]), &a["reignId"]);
-    let mut out = if a["body"].is_null() {
+    let now = number(&a["now"]).max(number(&book["at"]));
+    let action = string(&a["body"]["action"]);
+    // Read polls must not race live pitches just to prune stale presence data.
+    // Match deadlines still run in order, and apply_inner enforces private
+    // challenges and blockhash refresh on both paths.
+    // Concurrent tabs share the same 90 second presence lease. The board
+    // normally asks for renewal when less than 50 seconds remain.
+    let duplicate_heartbeat = action == "heartbeat"
+        && number(&book["online"][string(&a["id"])]["until"]).saturating_sub(now) > ONLINE * 2 / 3;
+    let poll = action == "status" || duplicate_heartbeat;
+    if poll && !entries(&book["rooms"]).any(|(_, room)| board::due(room, now)) {
+        book["at"] = now.into();
+    } else {
+        board::reconcile(&mut book, now, &a["reignId"]);
+    }
+    let mut out = if a["body"].is_null() || duplicate_heartbeat {
         json!({})
     } else {
         apply_inner(&mut book, &a, now)?
