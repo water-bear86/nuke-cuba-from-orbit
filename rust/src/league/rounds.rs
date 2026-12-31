@@ -364,10 +364,11 @@ pub(super) fn free(a: V) -> Outcome {
                 )?;
                 let player = name(&body["name"])?;
                 require(
-                    player != room["players"][0]["name"],
+                    !player.eq_ignore_ascii_case(string(&room["players"][0]["name"])),
                     400,
                     "Pick a different player name.",
                 )?;
+                let player = guest_name(&room, &player);
                 room["players"]
                     .as_array_mut()
                     .ok_or("503:Missing players.")?

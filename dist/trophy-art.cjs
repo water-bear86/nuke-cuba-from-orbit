@@ -15,7 +15,16 @@ const letters={
   4:[2,6,10,18,31,2,2],5:[31,16,16,30,1,1,30],6:[14,16,16,30,17,17,14],
   7:[31,1,2,4,8,8,8],8:[14,17,17,14,17,17,14],9:[14,17,17,15,1,1,14],
   '-':[0,0,0,31,0,0,0],_:[0,0,0,0,0,0,31],'#':[10,10,31,10,31,10,10],
-  '?':[14,17,1,2,4,0,4]
+  '?':[14,17,1,2,4,0,4],'@':[14,17,23,21,23,16,14],
+  a:[0,0,14,1,15,17,15],b:[16,16,30,17,17,17,30],c:[0,0,15,16,16,16,15],
+  d:[1,1,15,17,17,17,15],e:[0,0,14,17,31,16,14],f:[6,9,8,30,8,8,8],
+  g:[0,15,17,17,15,1,14],h:[16,16,30,17,17,17,17],i:[4,0,12,4,4,4,14],
+  j:[2,0,6,2,2,18,12],k:[16,16,18,20,24,20,18],l:[12,4,4,4,4,4,14],
+  m:[0,0,26,21,21,21,21],n:[0,0,30,17,17,17,17],o:[0,0,14,17,17,17,14],
+  p:[0,30,17,17,30,16,16],q:[0,15,17,17,15,1,1],r:[0,0,22,25,16,16,16],
+  s:[0,0,15,16,14,1,30],t:[8,8,30,8,8,9,6],u:[0,0,17,17,17,17,15],
+  v:[0,0,17,17,17,10,4],w:[0,0,17,17,21,21,10],x:[0,0,17,10,4,10,17],
+  y:[0,17,17,17,15,1,14],z:[0,0,31,2,4,8,31]
 };
 const ink='#0e092e',paper='#fffce6',sun='#ffdd34';
 function path(d,fill,stroke='none',w=0){
@@ -100,7 +109,8 @@ function art(receipt,digest,bunts){
   const players=receipt.players.map(({name,score})=>{
     if(typeof name!=='string'||!name.length||name.length>12||!Number.isSafeInteger(score?.feet)||score.feet<0)
       throw Error('Invalid trophy score.');
-    return {name:name.toUpperCase(),feet:score.feet};
+    // Use the names frozen at matchup. Legacy cards keep their original lettering.
+    return {name:receipt.scoring===3?'@'+name:name.toUpperCase(),feet:score.feet};
   });
   const champ=players[receipt.winner],rival=players[1-receipt.winner];
   const badge=bunts?.[receipt.winner]?.count;

@@ -20,7 +20,7 @@ const pair=()=>{
 };
 (async()=>{
   const [a,b,ref,x,y]=Array.from({length:5},pair);
-  const id='ab'.repeat(12),stake=10_000_000,players=[{wallet:a.wallet,name:'A1'},{wallet:b.wallet,name:'B2'}];
+  const id='ab'.repeat(12),stake=10_000_000,players=[{wallet:a.wallet,name:'Slugger_86'},{wallet:b.wallet,name:'CaptainBunt'}];
   const room={players,mode:'sol',program:'77BX7ZKtBoeBmecYFcJq1HmEdoQGA3J8AmsLqqVw7P6M',stake,
     refundAt:1800000000000,referee:ref.wallet,id,round:0,scoring:3,winner:1};
   room.escrow=await derive(room);
@@ -91,6 +91,11 @@ const pair=()=>{
   const digest=proof.receiptDigest,record={receipt,proof,payout};
   const spec=await publication(digest,record,ref.wallet,rpc);
   assert.equal(spec.owner,b.wallet);
+  assert.deepEqual(receipt.players.map(p=>p.name),['Slugger_86','CaptainBunt']);
+  assert.equal(receipt.players[receipt.winner].name,'CaptainBunt');
+  const renamed=structuredClone(receipt);
+  renamed.players[receipt.winner].name='OtherHandle';
+  await assert.rejects(verify({receipt:renamed}),/digest mismatch/);
   assert.equal(spec.id,id);
   assert.equal(spec.digest,digest);
   assert.equal(spec.uri,origin+'/api/pvp?metadata='+digest);

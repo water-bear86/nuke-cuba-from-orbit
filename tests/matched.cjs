@@ -110,9 +110,66 @@ async function match(host,rejectFirst=false){
     assert.equal(games[0].id,id);assert.equal(games[0].turn.index,0);
   }finally{lobby.hide();w.close()}
 }
+async function autoClaim(){
+  const {window:w}=new JSDOM(read('index.html'),{
+    url:'https://example.org/?pvp=board',runScripts:'outside-only',pretendToBeVisual:true
+  });
+  w.Orbital=require('../dist/orbital.js');
+  w.TextEncoder=TextEncoder;
+  w.eval(source);
+  const lobby=new w.Lobby(()=>{},()=>{});
+  lobby.follow=()=>{};
+  lobby.info={network:'solana:mainnet',session:{wallet:'alice'}};
+  const card=lobby.card,account={address:'alice',chains:['solana:mainnet']};
+  let prompts=0,connections=0,submitted=0,prepared=0;
+  const mock={accounts:[account],features:{
+    'solana:signTransaction':{signTransaction:async()=>{
+      prompts++;
+      if(prompts===1)throw Error('Declined');
+      return [{signedTransaction:Uint8Array.of(1,2,3)}];
+    }},
+    'standard:connect':{connect:async()=>{connections++;throw Error('Unexpected connect')}}
+  }};
+  lobby.wallets=()=>[mock];
+  const room={id,mode:'sol',phase:'final',winner:0,seat:0,streak:1,
+    terms:Stakes.terms(50_000_000),payment:'deposit',escrow:'pot',canRefund:false,
+    refundAt:Date.now()+3600000,players:[
+      {name:'ALICE',wallet:'alice',score:{feet:24}},
+      {name:'BOB',wallet:'bob',score:{feet:0}}
+    ]};
+  lobby.request=async(action,data)=>{
+    if(action==='prepareClaim'){
+      prepared++;
+      return {...room,id:data.room,claim:'AQID',canRefund:data.room!==id};
+    }
+    if(action==='claim'){submitted++;return {...room,paid:'finalized'}}
+    throw Error('Unexpected action '+action);
+  };
+  try{
+    for(const patch of [{paid:'tx'},{refunded:'tx'},{canRefund:true},{claimPending:true},
+      {winner:1},{seat:-1},{mode:'free'},{refundAt:Date.now()-1}]){
+      lobby.room({...room,...patch});await tick();
+    }
+    mock.accounts=[{...account,address:'bob'}];lobby.room(room);await tick();
+    mock.accounts=[];lobby.room(room);await tick();
+    mock.accounts=[account];
+    Object.defineProperty(w.document,'hidden',{value:true,configurable:true});
+    lobby.room(room);await tick();delete w.document.hidden;
+    assert.equal(prepared,0);assert.equal(connections,0);
+    lobby.room(room);await tick();
+    assert.equal(prompts,1,card.textContent);assert.equal(submitted,0);
+    lobby.room(room);await tick();assert.equal(prompts,1);
+    card.querySelector('#actions .play').click();await tick();
+    assert.equal(prompts,2);assert.equal(submitted,1);assert.equal(prepared,2);
+    lobby.room({...room,id:'e'.repeat(24)});await tick();
+    assert.equal(prepared,3);
+    assert.equal(prompts,2,'A refund becoming available during preparation must never prompt');
+  }finally{lobby.hide();w.close()}
+}
 (async()=>{
   await match(false);
   await match(true);
   await match(false,true);
-  console.log('PASS matched host and guest prompt once, declined wallet waits for manual retry, confirmed entry starts play');
+  await autoClaim();
+  console.log('PASS matched entry and winner claim prompt once, declined wallet waits for manual retry, confirmed entry starts play');
 })().catch(err=>{console.error(err);process.exitCode=1});

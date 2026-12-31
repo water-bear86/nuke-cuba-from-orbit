@@ -28,6 +28,20 @@ function parse(xml){
   assert.match(parse(svg),/RANKED \/ CHAMPION_123 wins against FUDEL \/ 2815 - 2480 FT \/ FINAL OT 1/);
   assert(parse(svg).endsWith(digest));
   const visible=xml=>xml.slice(xml.indexOf('</desc>'));
+  const duel={...receipt,scoring:3,players:[{name:'BatMan_1',score:{feet:2480}},
+    {name:'YourHandle99',score:{feet:2815}}]};
+  for(const mode of ['sol','free']){
+    const card=art({...duel,mode},digest);
+    assert.match(parse(card),/@YourHandle99 wins against @BatMan_1/);
+    for(const seat of [0,1]){
+      const players=structuredClone(duel.players);
+      players[seat].name=players[seat].name.toUpperCase();
+      assert.notEqual(visible(card),visible(art({...duel,mode,players},digest)));
+    }
+  }
+  const meta=require('../dist/results.cjs').metadata(duel,digest,[{count:0},{count:0}]);
+  assert.equal(meta.attributes.find(a=>a.trait_type==='Winner').value,'YourHandle99');
+  assert.equal(meta.attributes.find(a=>a.trait_type==='Opponent').value,'BatMan_1');
   assert.equal(art(receipt,digest,[{count:1},{count:0}]),svg,'Only the winning player earns the ribbon');
   const bunt=art(receipt,digest,[{count:0},{count:2}]);
   assert.match(parse(bunt),/PROOF OF BUNT x2/);

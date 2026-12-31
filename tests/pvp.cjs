@@ -238,6 +238,7 @@ async function duel(a,b,winner,bid,stake){
  await atBat(b,v.id,0,Number(winner===b));
  const done=await call(a,'status',arg);
  assert.equal(done.winner,winner===a?0:1);
+ assert.deepEqual(done.receipt.players.map(p=>p.name),[a,b]);
  assert(!done.paid);
  await assert.rejects(call(winner===a?b:a,'prepareClaim',arg),/Only the winner/);
  const cut=rawBalance(FEE_ADDRESS);
@@ -309,6 +310,7 @@ async function duel(a,b,winner,bid,stake){
  const first=await call(host,'submit',{room,inputs:swings(match,2),score:9000});
  assert.equal(first.players[0].score.feet,950);
  assert.equal((await call(guest,'status',{room})).seed,undefined);
+ await assert.rejects(call(guest,'join',{room,name:'aCE'}),/different player name/);
  const second=await call(guest,'join',{room});
  assert.equal(second.scoring,3);
  assert.equal(match.seed,second.seed);
@@ -329,6 +331,9 @@ async function duel(a,b,winner,bid,stake){
  }
  assert.equal(verify(ot).history.length,23);assert.equal(verify(ot).winner,1);
  assert.equal(ot.receipt.scoring,3);
+ assert.deepEqual(ot.receipt.players.map(p=>p.name),[host,guest]);
+ const duplicate=structuredClone(ot.receipt);duplicate.players[1].name='acE';
+ assert.throws(()=>verify({receipt:duplicate}),/distinct names/);
  assert.deepEqual(engine.call('game.score_v3',ot.receipt),{scores:[950,1425],winner:1});
  assert.equal(ot.winner,1);assert.equal(ot.players[1].score.feet,1425);
  assert.equal((await board()).king,null);
@@ -351,12 +356,12 @@ async function duel(a,b,winner,bid,stake){
  await duel(guest,'Other',guest);
  assert.equal((await board()).king.since,original.king.since);
  await duel(guest,'Other',guest);
- let h=await board();assert.equal(h.king.name,'JUNIOR');assert.equal(h.king.streak,2);
+ let h=await board();assert.equal(h.king.name,'Junior');assert.equal(h.king.streak,2);
  assert.equal(h.total,3);
  const accepted=await call('Batter','bid',{mode:'sol',login:login('Batter'),reign:h.king.id});
  await duel('Batter',guest,'Batter',accepted);
- h=await board();assert.equal(h.king.name,'ACE');assert.equal(h.king.since,now);
- assert.equal(h.leaders.some(x=>x.name==='JUNIOR'),false);
+ h=await board();assert.equal(h.king.name,'Ace');assert.equal(h.king.since,now);
+ assert.equal(h.leaders.some(x=>x.name==='Junior'),false);
  const defense=await call('Other','bid',{mode:'sol',login:login('Other'),reign:h.king.id});
  await duel('Other',host,host,defense);
  assert.equal((await board()).king.since,h.king.since);
@@ -384,7 +389,7 @@ async function duel(a,b,winner,bid,stake){
  await collect('Velvet',arg);
  offline=false;await tick();await tick();await tick();
  assert.equal(balance('Velvet'),beforePayout+PRIZE-10000);
- assert.equal((await board()).king.name,'ACE');assert.equal(book().total,6);
+ assert.equal((await board()).king.name,'Ace');assert.equal(book().total,6);
  const settled=await call('Velvet','status',arg);
  assert.equal(settled.winner,1);assert.equal(verify(settled).winner,1);
  const proofApi=require('../dist/results.cjs').results(store);

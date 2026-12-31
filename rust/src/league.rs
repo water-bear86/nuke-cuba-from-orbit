@@ -55,14 +55,25 @@ fn hex_id(value: &V, len: usize) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+pub(crate) fn valid_name(s: &str) -> bool {
+    (2..=12).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
 fn name(value: &V) -> Outcome<String> {
     let s = string(value);
     require(
-        (2..=12).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        valid_name(s),
         400,
         "Use 2 to 12 letters, numbers or underscores.",
     )?;
-    Ok(s.to_ascii_uppercase())
+    Ok(s.to_owned())
+}
+// Old queued offers still use the uppercase-only receipt format.
+fn guest_name(room: &V, handle: &str) -> String {
+    if game::ranked_v3::enabled(room) {
+        handle.to_owned()
+    } else {
+        handle.to_ascii_uppercase()
+    }
 }
 fn seat(room: &V, id: &V) -> Option<usize> {
     array(&room["players"]).iter().position(|p| &p["id"] == id)

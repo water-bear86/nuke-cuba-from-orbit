@@ -52,7 +52,7 @@ function fixture(){
   async function invite(){
     await signed(guest,'presence');
     const view=await board(host);
-    const rival=view.rivals.find(r=>r.name===guest.name.toUpperCase());
+    const rival=view.rivals.find(r=>r.name===guest.name);
     assert(rival,'Registered guest must be available to challenge');
     assert.notEqual(rival.id,guest.id);
     assert(!JSON.stringify(view.rivals).includes(guest.wallet));
@@ -68,11 +68,27 @@ async function presenceWindow(){
   advance(60_000);
   await call(guest,'heartbeat');
   advance(60_000);
-  const rival=(await board(host)).rivals.find(r=>r.name===guest.name.toUpperCase());
+  const rival=(await board(host)).rivals.find(r=>r.name===guest.name);
   assert(rival,'A heartbeat keeps a signed-in opponent visible');
   advance(31_000);
   assert(!(await board(host)).rivals.some(r=>r.id===rival.id));
   await assert.rejects(signed(host,'challenge',{stake,target:rival.id}));
+}
+
+async function distinctHandles(){
+  const {host,guest,other,signed,board}=fixture();
+  guest.name='fUdEL';
+  await signed(guest,'presence');
+  const target=(await board(host)).rivals[0].id;
+  await assert.rejects(signed(host,'challenge',{target,stake}),/different player name/);
+  const {id:room}=await signed(host,'create',{stake,match:true});
+  await assert.rejects(signed(guest,'join',{room,stake}),/different player name/);
+  const own=await signed(guest,'create',{stake,match:true});
+  assert.notEqual(own.id,room);
+  assert.equal(own.phase,'open');
+  const paired=await signed(other,'create',{stake,match:true});
+  assert.equal(paired.id,room);
+  assert.deepEqual(paired.players.map(p=>p.name),[host.name,other.name]);
 }
 
 async function targetedDuel(){
@@ -144,6 +160,7 @@ async function fundedOffers(){
 
 (async()=>{
   await presenceWindow();
+  await distinctHandles();
   await targetedDuel();
   await declineOrExpire();
   await fundedOffers();

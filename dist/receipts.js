@@ -46,6 +46,10 @@
       }catch{/* Keep the original proof accessible for inspection. */}
     }
     row.append(check,copy);
+    const duel=receipt.scoring===3&&['free','sol'].includes(receipt.mode);
+    if(duel&&typeof options.digest==='string'&&/^[a-f0-9]{64}$/.test(options.digest)){
+      row.append(link('View card','/api/pvp?card='+options.digest));
+    }
     if(!url){
       status.textContent='Long game. Save your proof and open it in Check result.';
       const save=control('button','Save proof');
@@ -91,7 +95,11 @@
     }
     row.append(status);
     if(!trophy(options.trophy)){
-      if(options.pending){status.textContent='cNFT queued';poll()}
+      if(options.pending){
+        status.textContent=duel&&receipt.mode==='sol'?
+          'cNFT queued for @'+receipt.players[receipt.winner].name:'cNFT queued';
+        poll();
+      }
       if(typeof options.claim==='function'){
         row.insertBefore(claim,status);
         claim.onclick=async()=>{

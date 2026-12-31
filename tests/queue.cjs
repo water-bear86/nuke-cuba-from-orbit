@@ -127,8 +127,45 @@ async function queue(scenario){
       for(const fn of [...listeners])fn({accounts});
       await new Promise(resolve=>setImmediate(resolve));
     }
+    get('.nameSlot input').value='Slugger_42';
     await click('#quickConnect');
     assert.equal(lobby.info.session?.wallet,player.address,card.textContent);
+    let handle='Slugger_42';
+    assert.equal(lobby.info.session.name,handle);
+    const logins=[player.address];
+    if(scenario==='multi'){
+      await click('#editPlayerName');
+      assert.equal(get('.nameSlot input').value,handle);
+      get('.nameSlot input').value='bad name';
+      await clickAction('Save name');
+      assert.match(get('#hint').textContent,/letters/);
+      await clickAction('Cancel');
+      assert.equal(get('.bbIdentity b').textContent,handle);
+      await clickAction('King of the Hill');
+      await click('#editPlayerName');
+      await clickAction('Save name');
+      assert.deepEqual(signed,logins,'Unchanged names need no signature');
+      await click('#editPlayerName');
+      get('.nameSlot input').value='Bat_99';
+      accounts=[fee];
+      await clickAction('Save name');
+      assert.match(get('#hint').textContent,/Reconnect/);
+      assert.deepEqual(signed,logins,'Never sign a rename with another wallet');
+      accounts=[fee,player];
+      await clickAction('Save name');
+      logins.push(player.address);
+      handle='Bat_99';
+      assert.equal(lobby.info.session.name,handle,card.textContent);
+      assert.equal(lobby.read('name'),handle);
+      await clickAction('Battleboard');
+      assert.equal(get('.bbIdentity b').textContent,handle);
+      lobby.configure({mode:'sol',players:[{name:'Rival'}],terms:w.Orbital.call('rules.terms',10_000_000)});
+      await click('#editPlayerName');
+      assert.equal(get('.nameSlot input').value,handle);
+      await clickAction('Cancel');
+      assert.match(card.textContent,/Join duel/);
+      lobby.board();
+    }
     choose('#boardStake','1000000000');await click('#quickPost');
     assert.match(get('#boardStatus').textContent,/Insufficient SOL/);
     choose('#boardStake','10000000');await click('#quickPost');
@@ -136,9 +173,10 @@ async function queue(scenario){
     const board=await api({action:'lobby'},tag('other'));
     assert.equal(board.open.length,1);assert.equal(board.open[0].terms.entry,10_000_000);
     assert.equal(board.open[0].queued,true);
-    assert.deepEqual(signed,[player.address]);assert.equal(approvals,0);
-    assert.deepEqual(balances,[player.address,player.address,player.address]);
-    assert.deepEqual(calls,['lobby','presence','create','create']);
+    assert.deepEqual(board.open[0].names,[handle]);
+    assert.deepEqual(signed,logins);assert.equal(approvals,0);
+    assert.deepEqual(balances,[...logins,player.address,player.address]);
+    assert.deepEqual(calls,[...logins.flatMap(()=>['lobby','presence']),'create','create']);
     const other=pair(),id=tag('other'),time=Date.now();
     const message=Buffer.from('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+id+'\n'+time);
     const login={wallet:address(other),time,signature:sign(null,message,other.privateKey).toString('base64')};
@@ -148,11 +186,21 @@ async function queue(scenario){
     assert.equal(match.turnKeys[1],turnKey);
     require('../dist/turn-key.js').review(Buffer.from(match.entry,'base64'),match,match,turnKey);
     assert.equal(match.phase,'sign');assert.equal(match.id,board.open[0].id);
+    assert.equal(match.players[0].name,handle);
     assert.equal(match.seat,1);assert.deepEqual(match.players.map(p=>p.wallet),[player.address,login.wallet]);
+    // Play an offline inning with the matched handles through the Rust receipt builder.
+    const {call}=w.Orbital,seed=33;
+    let room=call('league.start',{room:{id:match.id,mode:'sol',scoring:3,players:match.players},seed,now:0});
+    const pitch=call('game.pitch',{state:call('game.duel',{scoring:3,seed}),rolls:[]}).result;
+    const bunt=[Math.round(pitch.duration*1000),'bunt'];
+    room=call('league.submit',{room,seat:0,now:20000,body:{inputs:[bunt,null,null,null,null,null]}});
+    room=call('league.submit',{room,seat:1,now:20000,body:{inputs:Array(6).fill(null)}});
+    const {receipt}=call('league.summary',{room,id:'',now:20000});
+    assert.equal(receipt.players[receipt.winner].name,handle);
     assert.deepEqual((await api({action:'lobby'},tag('spectator'))).open,[]);
   }finally{lobby.hide();w.close()}
 }
 (async()=>{
   await queue('absent');await queue('multi');await queue('switch');await queue('hill');
-  console.log('PASS no wallet, account selection, live account change, fee-wallet exclusion, simulated 0.5 SOL balance, public queue and KOTH wallet switching');
+  console.log('PASS no wallet, account selection, live account change, signed handle edits, fee-wallet exclusion, simulated 0.5 SOL balance, public queue and KOTH wallet switching');
 })().catch(e=>{console.error(e);process.exitCode=1});

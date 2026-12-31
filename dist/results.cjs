@@ -42,7 +42,9 @@ function metadata(receipt,digest,bunts=replay(receipt).bunts){
     image,external_url:origin+'/verify.html?proof='+digest,
     attributes:[
       {trait_type:'Game',value:demo?'Exhibition':mode==='sol'?'Ranked':'Free'},
-      {trait_type:'Winner',value:victor.name},{trait_type:'Innings',value:rounds.length},
+      {trait_type:'Winner',value:victor.name},
+      ...(receipt.scoring===3?[{trait_type:'Opponent',value:other.name}]:[]),
+      {trait_type:'Innings',value:rounds.length},
       {trait_type:'Winning distance',value:victor.score.feet},
       {trait_type:'Finish',value:receipt.forfeit?'Forfeit':rounds.length===1?'Regulation':'Overtime'},
       ...(badge.count?[{trait_type:'Proof of Bunt',value:badge.count},

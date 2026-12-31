@@ -98,7 +98,8 @@ fn busy(book: &V, id: &V, wallet: &V) -> bool {
                 .any(|p| &p["wallet"] == wallet || &p["id"] == id)
     })
 }
-fn join(room: &mut V, guest: V, now: u64) -> Outcome<()> {
+fn join(room: &mut V, mut guest: V, now: u64) -> Outcome<()> {
+    guest["name"] = guest_name(room, string(&guest["name"])).into();
     room["players"]
         .as_array_mut()
         .ok_or("503:Missing players.")?
@@ -126,7 +127,7 @@ fn open(book: &mut V, a: &V, player: V, now: u64) -> Outcome {
                     && rules::queue(number(&r["stake"]), stake, now, number(&r["expires"]))
                     && &host["id"] != id
                     && host["wallet"] != player["wallet"]
-                    && host["name"] != player["name"]
+                    && !string(&host["name"]).eq_ignore_ascii_case(string(&player["name"]))
             })
             .map(|(k, r)| (k.clone(), number(&r["expires"])))
             .collect();
@@ -175,7 +176,7 @@ fn open(book: &mut V, a: &V, player: V, now: u64) -> Outcome {
             "Choose a different opponent.",
         )?;
         require(
-            p["name"] != player["name"],
+            !string(&p["name"]).eq_ignore_ascii_case(string(&player["name"])),
             409,
             "Pick a different player name.",
         )?;
@@ -316,7 +317,7 @@ fn apply_inner(book: &mut V, a: &V, now: u64) -> Outcome {
                 "Finish or cancel your open duel first.",
             )?;
             require(
-                r["players"][0]["name"] != player,
+                !string(&r["players"][0]["name"]).eq_ignore_ascii_case(&player),
                 400,
                 "Pick a different player name.",
             )?;

@@ -54,16 +54,18 @@ fn replay_duel(r: &V) -> Check<V> {
         .as_array()
         .filter(|p| p.len() == 2)
         .ok_or("Missing players.")?;
+    let mut first_name: Option<&str> = None;
     for p in players {
         exact(p, &["name", "score"])?;
         let name = p["name"].as_str().unwrap_or("");
-        if !(2..=12).contains(&name.len())
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        if !crate::league::valid_name(name) || (!v3 && name.bytes().any(|b| b.is_ascii_lowercase()))
         {
             return Err("Invalid player name.".into());
         }
+        if v3 && first_name.is_some_and(|host| host.eq_ignore_ascii_case(name)) {
+            return Err("Players must use distinct names.".into());
+        }
+        first_name = Some(name);
     }
     let rounds = r["rounds"]
         .as_array()

@@ -56,6 +56,12 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
     }
     show({pending:true});
     assert.match(score.textContent,/cNFT queued/);
+    const paid={...record,mode:'sol',scoring:3,winner:1,players:[{name:'Slugger_86'},{name:'CaptainBunt'}]};
+    show({digest,pending:true},paid);
+    assert.match(score.textContent,/cNFT queued for @CaptainBunt/);
+    assert.equal(score.querySelector('a[href^="/api/pvp?card="]').href,origin+'/api/pvp?card='+digest);
+    show({digest:'invalid'},paid);
+    assert(!score.textContent.includes('View card'));
     show({claim:async()=>{throw Error('wire-secret')}});
     button('Claim cNFT').click();await tick();
     assert(!button('Claim cNFT').disabled);
