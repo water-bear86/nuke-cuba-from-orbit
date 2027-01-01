@@ -93,7 +93,7 @@ const lobby=new w.Lobby(()=>{},()=>{}),hint=()=>lobby.card.querySelector('#hint'
       own:[{...playing,names:['Alice','Bob']}]};
     lobby.info=host;
     const games=[];
-    lobby.play=round=>{games.push(round);lobby.hide()};
+    lobby.play=round=>{games.push(round);lobby.hide(round.mode==='sol')};
     response=()=>Response.json(playing);
     lobby.room(waiting,intent);
     assert.equal(jobs.values().next().value.delay,2000,'Confirmation polling is rate limited');
@@ -110,7 +110,7 @@ const lobby=new w.Lobby(()=>{},()=>{}),hint=()=>lobby.card.querySelector('#hint'
     assert.equal(games.length,1,'Visible again must start immediately on identical status');
     assert.equal(games[0].turn.index,0);
     assert.equal(jobs.size,0);
-    assert.equal(lobby.waitingRoom(),null);
+    assert.equal(lobby.waitingRoom(),room.id,'A reload during play must recover the funded room');
     const attempts=calls.length;
     // The browser was reloaded after sending the signed entry. A read-only
     // status lookup must suffice, even with no wallet provider reconnected.

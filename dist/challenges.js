@@ -39,8 +39,10 @@ class ChallengeLobby {
       else sessionStorage.removeItem(key);
     }catch{}
   }
-  hide(){
-    this.waitingRoom(null);
+  hide(playing=false){
+    // Keep the room bookmark while a funded game occupies the screen.
+    // A reload can then reopen this exact room and resume its issued pitch.
+    if(!playing)this.waitingRoom(null);
     this.stopFollowing?.();
     this.closeSignIn?.();
     this.stopWatching?.();

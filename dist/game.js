@@ -1061,7 +1061,7 @@ function modal(label,title,copy,action,fn,other,second,withBack=false){
   $('back').hidden=!withBack;$('shade').hidden=false;$('action').focus({preventScroll:true});$('dialog').scrollTop=0;
 }
 function begin(){
-  pvp.hide();
+  pvp.hide(!!match&&match.mode==='sol');
   cancelAnimationFrame(raf);
   lastPlay=[];strikeReel=[];reviewed=false;skipNextHighlight=false;
   rack.el.hidden=true;startingPoints=career;earned=0;clearMoves();
