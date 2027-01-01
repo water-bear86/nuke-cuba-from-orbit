@@ -95,6 +95,20 @@ function setup(){
   assert.deepEqual(await conflict.run(),fixed);
   assert.equal(conflict.sent.length,1);
   assert.equal(conflict.prepared.length,2);
+  const renewal=setup();
+  await renewal.run();
+  const stale=renewal.rows.get(key).signature;
+  renewal.issuer.expired=async(wire,signatures)=>{
+    assert.equal(wire,renewal.rows.get(key).wire);
+    assert.equal(signatures[0],stale);
+    return signatures.length===1;
+  };
+  const revived=await renewal.run();
+  assert.equal(revived.status,'pending');
+  assert.notEqual(revived.signature,stale);
+  assert.deepEqual(renewal.rows.get(key).retired,[stale]);
+  assert.equal(renewal.sent.length,2);
+  assert.equal(renewal.sent[1].durable,true);
 
   const blocked=setup();
   blocked.store.create=async()=>{throw Error('write failed')};

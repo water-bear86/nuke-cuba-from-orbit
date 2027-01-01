@@ -26,6 +26,7 @@ function guarded(service,request){
       return tx;
     },
     status:sig=>service.status(sig),
+    expired:(wire,signatures)=>service.expired?.(wire,signatures)??false,
     send:tx=>service.send(tx)
   };
 }

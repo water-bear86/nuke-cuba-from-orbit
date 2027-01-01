@@ -100,6 +100,31 @@ function issuer({tree,secret,rpc}){
     }
     return tx.err===null?'confirmed':'failed';
   }
-  return {address,prepare,simulate,send,status,inspectTree};
+  async function expired(wire,signatures){
+    await mainnet();
+    const all=[...new Set(signatures)];
+    ensure(all.length<=8&&all.every(x=>typeof x==='string'),'Invalid mint history.');
+    const tx=umi.transactions.deserialize(new Uint8Array(Buffer.from(wire,'base64')));
+    const blockhash=tx.message.blockhash;
+    ensure(typeof blockhash==='string','Invalid mint blockhash.');
+    const [valid,history,treeState]=await Promise.all([
+      rpc('isBlockhashValid',[blockhash,{commitment:'finalized'}]),
+      rpc('getSignaturesForAddress',[merkleTree,{limit:1000,commitment:'finalized'}]),
+      inspectTree()
+    ]);
+    const minted=Number(treeState.numMinted);
+    if(valid?.value!==false||!Array.isArray(history)||
+      !Number.isSafeInteger(minted)||history.length<minted)return false;
+    if(history.some(row=>all.includes(row.signature)))return false;
+    for(const signature of all){
+      const [status,receipt]=await Promise.all([
+        rpc('getSignatureStatuses',[[signature],{searchTransactionHistory:true}]),
+        rpc('getTransaction',[signature,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:0}])
+      ]);
+      if(status?.value?.[0]!==null||receipt!==null)return false;
+    }
+    return true;
+  }
+  return {address,prepare,simulate,send,status,expired,inspectTree};
 }
 module.exports={issuer};

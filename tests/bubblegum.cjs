@@ -15,6 +15,7 @@ const [config]=findTreeConfigPda(umi,{merkleTree:tree});
 const info={treeCreator:random(),treeDelegate:address,isPublic:false,version:Version.V2,
   totalMintCapacity:16384n,numMinted:10n,isDecompressible:DecompressibleState.Disabled};
 let genesis=GENESIS,txStatus=null,program=MPL_BUBBLEGUM_PROGRAM_ID,signed;
+let blockValid=false,treeHistory=Array.from({length:10},(_,i)=>({signature:'old-'+i}));
 const sent=[];
 const simulation={err:null,fee:5000,accounts:[{lamports:1000000}]};
 async function rpc(method,params){
@@ -36,6 +37,9 @@ async function rpc(method,params){
     case 'getSignatureStatuses':
       assert.deepEqual(params,[[signed.signature],{searchTransactionHistory:true}]);
       return {value:[txStatus]};
+    case 'isBlockhashValid':assert.equal(params[0],blockhash);return {value:blockValid};
+    case 'getSignaturesForAddress':assert.equal(params[0],tree);return treeHistory;
+    case 'getTransaction':assert.equal(params[0],signed.signature);return null;
     default:throw Error('Unexpected RPC method '+method);
   }
 }
@@ -79,6 +83,12 @@ async function rpc(method,params){
     [{confirmationStatus:'finalized',err:{}},'failed'],[{confirmationStatus:'finalized',err:null},'confirmed']]){
     txStatus=state;assert.equal(await service.status(signed.signature),result);
   }
+  txStatus=null;
+  assert.equal(await service.expired(signed.wire,[signed.signature]),true);
+  blockValid=true;assert.equal(await service.expired(signed.wire,[signed.signature]),false);
+  blockValid=false;treeHistory.push({signature:signed.signature});
+  assert.equal(await service.expired(signed.wire,[signed.signature]),false);
+  treeHistory.pop();
   await assert.rejects(service.send({...signed,signature:'other'}),/mismatch/);
   bytes[bytes.length-3]^=1;
   await assert.rejects(service.send({...signed,wire:bytes.toString('base64')}),/mismatch/);

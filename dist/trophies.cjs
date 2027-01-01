@@ -74,6 +74,21 @@ async function issue({store,issuer,id,digest,owner,uri,name,resultMemo}){
     });
     return view(bind(result,signature));
   }
+  if(state==='pending'&&typeof issuer.expired==='function'&&
+    await issuer.expired(wire,[...(saved.retired||[]),signature])){
+    // The finalized tree and both history APIs agree that every earlier
+    // signature is absent. A failed check leaves the same bytes in place.
+    const fresh=await issuer.prepare({owner,uri,name,digest,resultMemo});
+    check(signed(fresh)&&fresh.signature!==signature,'Invalid replacement trophy.');
+    await store.update(key,current=>{
+      bind(current,signature);
+      check(current.status==='pending'&&current.wire===wire,'Trophy changed during renewal.');
+      return {...current,wire:fresh.wire,signature:fresh.signature,
+        retired:[...(current.retired||[]),signature],nextSend:0};
+    });
+    // Never broadcast a candidate that lost the conditional storage write.
+    return issue({store,issuer,id,digest,owner,uri,name,resultMemo});
+  }
   if(state!=='pending'||saved.nextSend>Date.now())return view(saved);
 
   // A short lease collapses simultaneous requests. If a sender disappears
