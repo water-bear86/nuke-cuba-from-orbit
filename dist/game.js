@@ -108,7 +108,7 @@ async function sendSwing(round,move){
   // and score from the signed move and server arrival time.
   round.move=move;
   if(move!==null){swung=clock;sound.swing()}
-  $('prompt').textContent='';
+  $('prompt').textContent=move===null?'Toly checking the pitch…':'Toly checking the swing…';
   try{
     const data=await pvp.sendSwing(round,token,move);
     if(match!==round)return;
@@ -342,8 +342,7 @@ function advance(dt){
   for(const s of sparks){s.life-=dt;s.x+=s.dx*dt;s.y+=s.dy*dt;s.dy+=u*.85*dt}
   sparks=sparks.filter(s=>s.life>0);
   if(ranked()&&previous<.55&&age>=.55){
-    if(phase==='checking')$('prompt').textContent='Checking swing…';
-    else if(phase==='ready'&&!match.livePitch)$('prompt').textContent='Fetching pitch…';
+    if(phase==='ready'&&!match.livePitch)$('prompt').textContent='Fetching pitch…';
   }
   if(phase==='pitch')elapsed=ranked()?serverElapsed():elapsed+dt;
   const canLaunch=phase==='ready'&&(ranked()?match.livePitch&&serverElapsed()>=0:clock>=bannerEnd&&age>.54);
@@ -583,6 +582,20 @@ function plate(){
     if(phase==='checking'){g.save();g.globalAlpha=1-age/.15}
     bomb(p.x,p.y,u*.111,Math.atan2(-(q.x-p.x),q.y-p.y));
     if(phase==='checking')g.restore();
+  }
+  if(phase==='checking'&&age>=.15){
+    // Keep a visible, score-neutral signal while the referee checks the
+    // signed move. Never show a hit or miss before the server calls it.
+    const pulse=reduce?.5:(1+Math.sin(clock*10))*.5;
+    const radius=u*(.047+.012*pulse);
+    g.save();
+    g.globalAlpha=.48+.42*pulse;
+    g.lineWidth=Math.max(2,u*.004);
+    g.strokeStyle='#7bf5e2';
+    g.beginPath();g.arc(bx,zy,radius,-Math.PI*.64,Math.PI*.64);g.stroke();
+    g.strokeStyle='#ffe04a';
+    g.beginPath();g.arc(bx,zy,radius,-Math.PI*.54,Math.PI*.54,true);g.stroke();
+    g.restore();
   }
   if(phase==='contact'){
     const t=clamp((age-.055)/.2,0,1);
