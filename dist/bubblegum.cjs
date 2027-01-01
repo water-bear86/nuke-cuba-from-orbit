@@ -94,7 +94,10 @@ function issuer({tree,secret,rpc}){
     await mainnet();
     const result=await rpc('getSignatureStatuses',[[signature],{searchTransactionHistory:true}]);
     const tx=result?.value?.[0];
-    if(tx?.confirmationStatus!=='finalized'||tx.err===undefined)return 'pending';
+    if(tx?.confirmationStatus!=='finalized'||tx.err===undefined){
+      console.info('Trophy mint status',tx?.confirmationStatus==='confirmed'?'confirming':tx?'processing':'not-found');
+      return 'pending';
+    }
     return tx.err===null?'confirmed':'failed';
   }
   return {address,prepare,simulate,send,status,inspectTree};

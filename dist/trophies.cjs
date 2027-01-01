@@ -87,8 +87,11 @@ async function issue({store,issuer,id,digest,owner,uri,name,resultMemo}){
   });
   bind(claimed,signature);
   if(claimed.status==='pending'&&claimed.sender===sender){
-    try{await issuer.send({wire,signature})}catch{
+    try{await issuer.send({wire,signature})}catch(error){
       // Delivery is ambiguous. Only finalized status can resolve the record.
+      console.warn('Trophy mint broadcast deferred',
+        ['rate-limit','preflight','blockhash','http','invalid-response'].includes(error?.rpcKind)?
+          error.rpcKind:'unavailable');
     }
   }
   return view(claimed);
