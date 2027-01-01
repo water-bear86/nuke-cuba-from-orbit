@@ -199,6 +199,7 @@ async function queue(scenario){
       const roomView={id:'a'.repeat(24),mode:'sol',seat:0,phase:'open',players:[{name:'Slugger_1',wallet:player.address}],
         terms:w.Orbital.call('rules.terms',10_000_000)};
       lobby.room(roomView);
+      await flush(3);
       assert.equal(get('#pvpProvider').value,'1','Remember the successful provider across reloads');
       assert.match(get('#pvpIdentity small').textContent,/Reconnect/);
       accounts=[player];lobby.renderIdentity();
@@ -385,8 +386,56 @@ async function settlement(){
     assert.equal(prompts,2);assert.equal(submitted,2);
   }finally{lobby.hide();w.close()}
 }
+async function silentReconnect(){
+  const {window:w}=new JSDOM(read('index.html'),{url:'https://example.org/',runScripts:'outside-only',pretendToBeVisual:true});
+  w.Orbital=require('../dist/orbital.js');w.TextEncoder=TextEncoder;w.eval(source);
+  const lobby=new w.Lobby(()=>{},()=>{});
+  const now=Date.now();
+  let accounts=[],silentCalls=0,interactiveCalls=0,signCalls=0,disconnectCalls=0;
+  const mock={name:'Phantom',chains,get accounts(){return accounts},features:{
+    'standard:connect':{connect:async opts=>{
+      if(opts?.silent){silentCalls++;accounts=[player];return {accounts}}
+      interactiveCalls++;throw Error('Unexpected interactive connect');
+    }},
+    'standard:disconnect':{disconnect:async()=>{disconnectCalls++;accounts=[]}},
+    'solana:signMessage':{signMessage:async()=>{signCalls++;throw Error('Unexpected second sign-in')}},
+    'solana:signTransaction':{signTransaction:async()=>{throw Error('Unexpected deposit prompt')}}
+  }};
+  lobby.wallets=()=>[mock];
+  lobby.save('provider','Phantom');
+  w.fetch=async(_url,{body})=>{
+    const req=JSON.parse(body);
+    if(req.action==='offline')return Response.json({enabled:true,network:'solana:mainnet',session:null,me:null,rivals:[],open:[],own:[],latest:[],bids:[],incoming:[]});
+    return Response.json({enabled:true,network:'solana:mainnet',time:now,
+      session:{name:'Slugger_42',wallet:player.address,until:now+43_200_000},
+      me:{id:'a'.repeat(24),name:'Slugger_42',until:now+90_000},
+      rivals:[],open:[],own:[],latest:[],bids:[],incoming:[]});
+  };
+  try{
+    lobby.open();
+    for(let i=0;i<10;i++)await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(silentCalls,1,'Auto-reconnect should call connect({silent:true}) once');
+    assert.equal(interactiveCalls,0,'Auto-reconnect must never open an interactive wallet prompt');
+    assert.equal(signCalls,0,'Returning with an active 12h session must not re-prompt signMessage');
+    assert.equal(lobby.card.querySelector('#pvpIdentity').dataset.state,'signed-in');
+    assert(!lobby.card.querySelector('#pvpIdentity small'),'No reconnect nag after silent restore');
+    // Calling ensureSession reuses the silently restored account with zero prompts.
+    const sess=await lobby.ensureSession(lobby.version);
+    assert.equal(sess.wallet,player.address);
+    assert.equal(interactiveCalls,0);assert.equal(signCalls,0);
+    // Explicit Sign out calls disconnect and blocks silent auto-reconnect on reload.
+    lobby.card.querySelector('#quickDisconnect').click();
+    for(let i=0;i<10;i++)await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(disconnectCalls,1);
+    assert.equal(lobby.read('signedOut'),'1');
+    lobby.silentTried=new WeakSet();
+    await lobby.trySilentReconnect(player.address);
+    assert.equal(silentCalls,1,'Never auto-reconnect after explicit sign out');
+  }finally{lobby.hide();w.close()}
+}
 (async()=>{
   await queue('absent');await queue('multi');await queue('switch');await queue('hill');await queue('identity');
   await settlement();
-  console.log('PASS account selection, signed handle edits, fee-wallet exclusion, public queue, unlisted links, account changes, expired sessions and recovered escrow settlement');
+  await silentReconnect();
+  console.log('PASS account selection, signed handle edits, fee-wallet exclusion, public queue, unlisted links, account changes, expired sessions, silent auto-reconnect and recovered escrow settlement');
 })().catch(e=>{console.error(e);process.exitCode=1});
