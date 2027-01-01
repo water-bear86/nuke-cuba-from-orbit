@@ -247,13 +247,25 @@ class ChallengeLobby {
     this.stopWatching?.();
     this.stopIdentity?.();
     clearTimeout(this.timer);clearInterval(this.clock);this.version++;this.el.hidden=false;
+    this.card.classList.remove('isBoard');
     this.card.innerHTML='<h2>'+title+'</h2>'+body+'<div id="actions"></div><p role="status" id="hint"></p>';
     this.watchIdentity(room);
+    const actionsEl=this.card.querySelector('#actions');
+    const secondary=[];
     for(const [text,fn,style='small'] of buttons){
       const b=document.createElement('button');
       b.className=style;b.textContent=text;
       b.onclick=()=>this.run(fn);
-      this.card.querySelector('#actions').append(b);
+      if(style==='play')actionsEl.append(b);
+      else secondary.push(b);
+    }
+    if(secondary.length){
+      if(actionsEl.querySelector('.play')){
+        const row=document.createElement('div');
+        row.className='actionRow';
+        row.append(...secondary);
+        actionsEl.append(row);
+      }else actionsEl.append(...secondary);
     }
     this.el.scrollTop=0;
   }
@@ -345,13 +357,28 @@ class ChallengeLobby {
     const picker=this.card.querySelector('.stakes');
     if(!picker)return;
     const buttons=picker.querySelectorAll('button'),label=picker.querySelector('label'),input=label.querySelector('input');
-    const value=picker.querySelector('.pickLabel strong'),hint=picker.querySelector('#stakeHelp');
+    const pickLabel=picker.querySelector('.pickLabel');
+    const value=pickLabel.querySelector('strong'),hint=picker.querySelector('#stakeHelp');
+    let pickRow=picker.querySelector('.pickRow');
+    if(!pickRow){
+      pickRow=document.createElement('div');
+      pickRow.className='pickRow';
+      pickLabel.before(pickRow);
+      pickRow.append(pickLabel);
+    }
+    let winOut=pickRow.querySelector('.pickWin');
+    if(!winOut){
+      winOut=document.createElement('span');
+      winOut.className='pickWin';
+      pickRow.append(winOut);
+    }
     const choose=(entry,custom)=>{
       label.hidden=!custom;
       for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.stake===(custom?'custom':String(entry))));
       const ok=Stakes.valid(entry);
       input.setAttribute('aria-invalid',String(!ok));hint.hidden=ok;
       value.textContent=ok?Stakes.format(entry)+' SOL':'…';
+      winOut.textContent=ok?'Win '+Stakes.format(Stakes.terms(entry).prize)+' SOL':'';
       if(ok)this.stake=entry;
       Battleboard.setStake(this.card,ok?entry:null);
       const details=this.card.querySelector('.payoutRules p');
@@ -398,6 +425,7 @@ class ChallengeLobby {
       '<p class="note">For SOL matches, both players must use the <a href="https://www.nukecubafromorbit.com/?pvp=board">live Battleboard</a>.</p>':'';
     this.show('KING OF THE HILL',liveLink+plan.body+Battleboard.render({...info,stake:this.stake}),
       plan.buttons.map(([action,label,style])=>[label,actions[action],style]));
+    this.card.classList.add('isBoard');
     // Consolidate wallet sign-in and account controls into the top #pvpIdentity bar + sign-in sheet.
     const quick=this.card.querySelector('.bbQuick');
     if(quick){
@@ -405,6 +433,40 @@ class ChallengeLobby {
       if(!quick.querySelector('button'))quick.classList.add('bbQuickEmpty');
     }
     this.card.querySelectorAll('.nameSlot').forEach(node=>node.remove());
+    // Arrange the board into a top header bar + 2-column arcade command deck
+    // while preserving DOM order (.throne before .battleboard).
+    const h2=this.card.querySelector('h2'),idBar=this.card.querySelector('#pvpIdentity');
+    const throne=this.card.querySelector('.throne'),hillNote=this.card.querySelector('.hillNote');
+    const stakes=this.card.querySelector('.stakes'),boardEl=this.card.querySelector('.battleboard');
+    if(h2&&idBar){
+      const head=document.createElement('header');
+      head.className='lobbyHead';
+      h2.before(head);
+      head.append(h2,idBar);
+    }
+    if(throne&&boardEl){
+      const deck=document.createElement('div');
+      deck.className='lobbyDeck';
+      const hillCol=document.createElement('div');
+      hillCol.className='lobbyHill';
+      const arenaCol=document.createElement('div');
+      arenaCol.className='lobbyArena';
+      throne.before(deck);
+      hillCol.append(throne);
+      const throneNote=throne.querySelector('.note');
+      if(throneNote)throne.append(throneNote);
+      if(hillNote)throne.append(hillNote);
+      if(stakes||quick){
+        const playDeck=document.createElement('section');
+        playDeck.className='playDeck';
+        playDeck.setAttribute('aria-label','Match setup');
+        if(stakes)playDeck.append(stakes);
+        if(quick)playDeck.append(quick);
+        arenaCol.append(playDeck);
+      }
+      arenaCol.append(boardEl);
+      deck.append(hillCol,arenaCol);
+    }
     this.bindPicker();
     this.clock=setInterval(()=>Battleboard.tick(this.card,Date.now()+(this.offset||0)),500);
     this.follow(null,async (rev,count=this.actionCount)=>{
@@ -1154,19 +1216,35 @@ class ChallengeLobby {
       refresh:()=>this.open(id),
       play:()=>this.rankedPlay({...data,target}),
       copy:async()=>{
-        try{await navigator.clipboard.writeText(invite);this.progress('Copied!')}
-        catch{this.card.querySelector('input').select()}
+        const copyBtn=[...this.card.querySelectorAll('#actions button')].find(b=>b.textContent==='Copy invite');
+        try{
+          await navigator.clipboard.writeText(invite);
+          this.progress('Copied!');
+          if(copyBtn){
+            copyBtn.textContent='Link copied!';
+            setTimeout(()=>{if(copyBtn.isConnected)copyBtn.textContent='Copy invite'},1600);
+          }
+        }catch{this.card.querySelector('input')?.select()}
       }
     };
     const notice=mode==='sol'&&data.phase==='sign'&&data.turnKeys?
       '<p class="note">Stay in this browser. It automatically signs your moves with a local key. The server times each swing. The match record is public.</p>':'';
     this.show(plan.title,plan.body+notice,plan.buttons.map(([action,label,style])=>[label,actions[action],style]),data);
+    this.card.querySelectorAll('.lineup .stat b').forEach(b=>{
+      const t=b.textContent.trim().toLowerCase();
+      if(t==='paid'||t==='ready'||t==='signed'||t==='won')b.dataset.status='ready';
+      else if(t==='unpaid'||t==='waiting'||t==='pending')b.dataset.status='waiting';
+    });
     if(data.receipt)ReceiptUI.attach(this.card,data.receipt,{
       digest:data.digest,trophy:data.trophy,pending:data.trophyQueued,
       refresh:data.digest?()=>this.request('trophyStatus',{digest:data.digest}):undefined,
       claim:data.canClaimTrophy&&mode==='free'&&data.winner===data.seat?()=>this.claimTrophy(data):undefined
     });
-    const link=this.card.querySelector('input');if(link)link.value=invite;
+    const link=this.card.querySelector('input');
+    if(link){
+      link.value=invite;
+      if(link.readOnly)link.onclick=()=>link.select();
+    }
     const time=this.card.querySelector('time');if(time)time.textContent=this.remaining(plan.end);
     // Never retain a consumed intent, even if the wallet rejects the prompt.
     if(plan.period)this.follow(plan.end,async (rev,count=this.actionCount)=>{

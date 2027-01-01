@@ -1,134 +1,282 @@
+/* Ballpark scoreboard & PvP Lobby */
+#lobby{
+  background:#070628;isolation:isolate;
+  scrollbar-width:thin;scrollbar-color:#594397 #080632;
+}
+#lobby::before{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:linear-gradient(180deg,#050337a6 0%,#0f09369c 45%,#070628f2 100%),url(park.webp) center/cover no-repeat;
+}
+#lobby::-webkit-scrollbar{width:10px}
+#lobby::-webkit-scrollbar-track{background:#080632}
+#lobby::-webkit-scrollbar-thumb{background:#594397;border:2px solid #080632}
+#lobby::-webkit-scrollbar-thumb:hover{background:#fdbe47}
+#lobby ::selection{background:#77ffdf;color:#080632}
+#leaveHill{position:fixed;z-index:4}
+#hillCard{position:relative;z-index:1}
+
+/* Two-column arcade matchmaking deck */
+#hillCard.isBoard{
+  width:min(94vw,1060px);
+  padding:clamp(78px,9.5vh,98px) 0 28px;
+  font-size:clamp(14px,1.2vw,17px);
+}
+.lobbyHead{
+  display:flex;align-items:center;justify-content:space-between;gap:16px 22px;
+  margin:0 0 18px;text-align:left;
+}
+#hillCard.isBoard .lobbyHead h2{
+  margin:0;flex:0 1 auto;
+  font:clamp(18px,2.45vw,32px)/1.28 Press,monospace;
+  letter-spacing:-.035em;transform:rotate(-2deg) skew(-6deg);
+}
+#hillCard.isBoard .lobbyHead #pvpIdentity{
+  margin:0;flex:0 1 460px;min-width:min(100%,300px);
+}
+.lobbyDeck{
+  display:grid;grid-template-columns:minmax(300px,.88fr) minmax(0,1.24fr);
+  gap:18px;align-items:start;
+}
+.lobbyHill,.lobbyArena{display:grid;gap:14px;min-width:0}
+
+/* Left column: Havana hill + leaderboard */
+#hillCard.isBoard .throne{
+  --gutter:16px;padding:0 var(--gutter) 14px;text-align:left;
+  background:#090734f4;
+  border:3px solid #fdbe47;
+  box-shadow:0 0 0 3px #130626,0 10px 24px rgba(4,2,24,.65),inset 0 -5px #38225c;
+}
+#hillCard.isBoard .hillBanner{
+  aspect-ratio:3.1;margin:0 calc(-1 * var(--gutter)) 12px;
+}
+#hillCard.isBoard .throne .champ{
+  justify-content:flex-start;gap:10px;margin:0 0 10px;padding:0 0 10px;
+  border-bottom:2px dashed #55478a;
+}
+#hillCard.isBoard .throne .champ strong{
+  font:clamp(13px,1.5vw,18px)/1.35 Press,monospace;color:#fffce9;
+}
+#hillCard.isBoard .throne .champ b{
+  margin-left:auto;font-size:.9em;color:#ffe04a;white-space:nowrap;
+}
+#hillCard.isBoard .throne .stat{
+  padding:7px 4px;font-size:.94em;font-variant-numeric:tabular-nums;
+}
+#hillCard.isBoard .throne .stat:first-of-type{margin-top:2px}
+#hillCard.isBoard .throne .stat b{color:#ffe04a;white-space:nowrap}
+#hillCard.isBoard .throne .note{
+  margin:12px 0 0;padding-top:10px;border-top:2px dashed #473a78;
+  font-size:.82em;color:#9eddf0;letter-spacing:.04em;text-align:left;text-wrap:pretty;
+}
+#hillCard.isBoard .throne .hillNote{
+  margin:6px 0 0;font-size:.84em;line-height:1.4;color:#cfc7f7;text-align:left;text-wrap:pretty;
+}
+
+/* Right column: unified Match Starter (stakes + Find match / Create link) */
+.playDeck{
+  border:2px solid #7564ba;background:#0b083bf5;
+  box-shadow:0 8px 22px rgba(4,2,24,.6),inset 0 -4px #24195c;
+  padding:14px 16px 15px;display:grid;gap:12px;text-align:left;
+}
+#hillCard.isBoard .playDeck .stakes{display:grid;gap:8px}
+.pickRow{
+  display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;
+}
+#hillCard.isBoard .playDeck .pickLabel{
+  margin:0;font-size:.92em;color:#c9c3f5;letter-spacing:.05em;
+  font-variant-numeric:tabular-nums;
+}
+#hillCard.isBoard .playDeck .pickLabel strong{
+  font:clamp(13px,1.5vw,17px)/1.25 Press,monospace;color:#ffe13f;margin-left:.25em;
+}
+.pickWin{
+  margin-left:auto;color:#77ffdf;font-size:.92em;letter-spacing:.03em;white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+}
+.pickWin:empty{display:none}
+#hillCard.isBoard .playDeck .pickGrid{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:0;
+}
+#hillCard.isBoard .playDeck .pickGrid button{
+  height:40px;font-size:.94em;font-variant-numeric:tabular-nums;
+  border:2px solid #6b63ab;background:#1e194e;color:#f5f2ff;
+  box-shadow:inset 0 -3px #120d38,0 2px #050328;padding:0 4px 2px;
+}
+#hillCard.isBoard .playDeck .pickGrid button:hover{border-color:#a99ff0;color:#fffce9}
+#hillCard.isBoard .playDeck .pickGrid button[aria-pressed=true]{
+  color:#170c37;border-color:#fff6ab;background:#ffe13f;
+  box-shadow:inset 0 -3px #e08d1a,0 2px #050328;text-shadow:none;
+}
+#hillCard.isBoard .playDeck .customSize{
+  display:flex;align-items:center;gap:10px;margin:2px 0 0;font-size:.9em;color:#ffec74;
+}
+#hillCard.isBoard .playDeck .customSize input{
+  width:9.5em;min-height:40px;padding:6px 10px;font-size:16px;text-align:center;
+  background:#070529;border:2px solid #8a82cf;color:#fffce9;caret-color:#77ffdf;
+}
+#hillCard.isBoard .playDeck .customSize input:focus{outline:none;border-color:#77ffdf}
+#hillCard.isBoard .playDeck #stakeHelp{margin:0;font-size:.84em;color:#ffb497;text-align:left}
+
 /* Ballpark scoreboard */
 .battleboard{
-  --gold:#ffe04a;--mint:#77ffdf;margin:.7em 0 .55em;
-  font-size:clamp(15px,2.4vw,19px);line-height:1.25;text-align:left;
+  --gold:#ffe04a;--mint:#77ffdf;margin:0;
+  font-size:clamp(14px,1.25vw,17px);line-height:1.25;text-align:left;
   border:3px solid #fdbe47;background:#080632f7;
-  box-shadow:0 0 0 4px #130626,0 8px #08042c,inset 0 -5px #38225c;padding:0 0 .44em;
+  box-shadow:0 0 0 3px #130626,0 10px 24px rgba(4,2,24,.65),inset 0 -5px #38225c;
+  padding:0 0 .5em;
 }
 .bbTop,.bbGroup h3,.bbWho,.bbMove{display:flex;align-items:center}
 .bbTop{
-  justify-content:space-between;background:#281e60;color:#f7edff;padding:.66em .85em;
-  font-size:.88em;letter-spacing:.04em;border-bottom:2px solid #594397;
+  justify-content:space-between;gap:10px;
+  background:#241b5a;color:#f7edff;padding:.68em .9em;
+  font-size:.9em;letter-spacing:.04em;border-bottom:2px solid #594397;
 }
-.bbTop h3{font:clamp(12px,3.4vw,17px)/1.4 Press,monospace;color:var(--gold);margin:0;letter-spacing:-.045em;text-transform:uppercase}
-.bbOnline{display:flex;align-items:center;gap:.55em;color:var(--mint)}
-.bbOnline::before{content:"";width:.5em;height:.5em;background:currentColor;box-shadow:0 0 .55em #4ffdc9a6}
-.bbGroup h3{font:inherit;font-size:.89em;gap:.55em;color:var(--gold);margin:.72em .85em .15em;letter-spacing:.09em}
-.bbGroup h3::after{flex:1;content:"";height:4px;background:repeating-linear-gradient(90deg,#574582 0 4px,transparent 4px 8px)}
-.bbGroup h3 span{color:#b5a5ee}
+.bbTop h3{font:clamp(12px,1.45vw,16px)/1.35 Press,monospace;color:var(--gold);margin:0;letter-spacing:-.03em;text-transform:uppercase}
+.bbOnline{display:flex;align-items:center;gap:.55em;color:var(--mint);font-variant-numeric:tabular-nums;white-space:nowrap}
+.bbOnline::before{content:"";width:.52em;height:.52em;background:currentColor;animation:bbPulse 2.2s ease-in-out infinite}
+@keyframes bbPulse{0%,100%{opacity:1}50%{opacity:.42}}
+.bbGroup h3{font:inherit;font-size:.84em;gap:.55em;color:var(--gold);margin:.82em .9em .22em;letter-spacing:.09em}
+.bbGroup h3::after{flex:1;content:"";height:2px;background:#403669}
+.bbGroup h3 span{color:#b5a5ee;font-variant-numeric:tabular-nums}
 .bbGroup ul{margin:0;padding:0;list-style:none}
-.bbRow{padding:.43em .65em;display:grid;grid-template-columns:minmax(0,1fr) auto 5.6em;align-items:center;gap:.55em}
+.bbRow{
+  padding:.52em .85em;
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(5.4em,auto);
+  align-items:center;gap:.65em;transition:background .12s ease;
+}
+.bbRow:hover{background:#130e4888}
 .bbRival{grid-template-columns:minmax(0,1fr) auto}
-.bbRow+.bbRow{border-top:2px dashed #403669}
-.bbWho{gap:.54em;min-width:0;overflow-wrap:anywhere}
-.bbBadge{width:1.75em;flex:none;filter:drop-shadow(0 3px #050323);shape-rendering:crispEdges}
+.bbRow+.bbRow{border-top:2px dashed #3a3163}
+.bbWho{gap:.58em;min-width:0;overflow-wrap:anywhere}
+.bbBadge{width:1.7em;flex:none;filter:drop-shadow(0 3px #050323);shape-rendering:crispEdges}
 .bbWho .cap0{color:#ff6249}.bbWho .cap1{color:#66abff}.bbWho .cap2{color:#81e359}.bbWho .cap3{color:#e190ff}.bbWho .cap4{color:#ffbd37}
-.bbKing{background:linear-gradient(90deg,#67402599,transparent);box-shadow:inset 4px 0 var(--gold);color:var(--gold)}
-.bbStake{text-align:right;color:var(--gold);white-space:nowrap;font-size:.96em}
-.bbWho small,.bbStake time{display:block;font-size:.83em;color:#bbf8ff;margin-top:.12em}
-.bbMove{justify-content:flex-end;color:#c4b9ed;white-space:nowrap}
+.bbKing{background:linear-gradient(90deg,#5b382180,transparent 75%);color:var(--gold)}
+.bbKing:hover{background:linear-gradient(90deg,#6c432899,transparent 80%)}
+.bbStake{text-align:right;color:var(--gold);white-space:nowrap;font-size:.95em;font-variant-numeric:tabular-nums}
+.bbWho small,.bbStake time{display:block;font-size:.82em;color:#bbf8ff;margin-top:.14em;font-variant-numeric:tabular-nums}
+.bbMove{justify-content:flex-end;color:#b8aee6;white-space:nowrap;font-size:.92em}
 .bbMine .bbMove button{white-space:normal}
 .bbMove button{
-  width:100%;min-height:44px;border:2px solid #ffead5;
-  color:#fff;text-shadow:1px 2px #941033;
+  width:auto;min-width:5.4em;min-height:42px;border:2px solid #ffead5;
+  color:#fff;text-shadow:1px 2px #941033;white-space:nowrap;
   background:linear-gradient(#ff6351 0 10%,#fc3a3d 10% 50%,#dc1732 50%);
-  padding:0 .5em 3px;box-shadow:inset 0 -4px #ac0c33,0 3px #040328;
+  padding:.32em .75em .4em;box-shadow:inset 0 -4px #ac0c33,0 3px #040328;
 }
 .bbMove button:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
-.bbRival .bbMove button{width:8em}
-.bbInbox h3{color:var(--mint)}
+.bbRival .bbMove button{width:auto;min-width:9.4em;padding:.34em .82em .42em}
+.bbInbox{background:#0b233c66;border-bottom:2px solid #2b6878}
+.bbInbox h3{color:var(--mint);margin-top:.68em}
 .bbInbox .bbMove button,.bbMine .bbMove button{
   background:linear-gradient(#aeffea 0 10%,#73fadd 10% 50%,#50dcce 50%);color:#100940;
   text-shadow:none;border-color:#cefff5;box-shadow:inset 0 -4px #219eab,0 3px #040328;
 }
 .bbExpired{opacity:.63}
-#hillCard .bbEmpty{margin:.85em auto .5em;color:#d5faff}
-@media(max-width:520px){
- .bbRow{grid-template-columns:minmax(0,1fr) auto 5em;gap:.42em;padding:.46em .47em}
- .bbRival{grid-template-columns:minmax(0,1fr) auto}
- .bbWho{gap:.37em}.bbBadge{width:1.45em}
- .bbMove button{font-size:.91em;padding-inline:.27em}
- .bbStake{font-size:.9em}
- .bbWho b{font-size:.95em}
-}
-@media(max-width:430px){
- .bbRow:not(.bbRival){grid-template-columns:minmax(0,1fr) 5em;gap:.2em .48em}
- .bbRow:not(.bbRival) .bbMove{grid-column:2;grid-row:1/3}
- .bbRow:not(.bbRival) .bbStake{padding-left:2.02em;text-align:left}
- .bbRow:not(.bbRival) time{display:inline-block;margin:0 0 0 .7em}
- .bbTop{font-size:clamp(11px,3.35vw,14px)}
+#hillCard .battleboard .bbEmpty{
+  margin:0;padding:24px 16px 20px;color:#b9e8f5;text-align:center;font-size:.92em;
 }
 
-.bbKing button[data-king]{width:auto;min-width:8em;padding-inline:.6em;color:#260e3b;text-shadow:none;
-  background:linear-gradient(#fff49c 0 12%,#ffde37 12% 55%,#ffc431 55%);box-shadow:inset 0 -4px #e3842e,0 3px #070128}
-.bbChallengeStake{display:block;font-size:.84em;line-height:1.1;color:inherit;letter-spacing:.035em}
+.bbKing button[data-king]{
+  width:auto;min-width:9.4em;padding:.34em .82em .42em;color:#260e3b;text-shadow:none;
+  background:linear-gradient(#fff49c 0 12%,#ffde37 12% 55%,#ffc431 55%);
+  box-shadow:inset 0 -4px #e3842e,0 3px #070128;border-color:#fff8c9;
+}
+.bbChallengeStake{display:block;font-size:.82em;line-height:1.15;color:inherit;letter-spacing:.03em;font-variant-numeric:tabular-nums}
 .bbChallengeStake:empty{display:none}
 .bbInbox .bbRow{grid-template-columns:minmax(0,1fr) auto auto}
-.bbInbox .bbMove{gap:.3em}
-.bbInbox .bbMove button{width:auto}
-.bbInbox .bbMove [data-decline]{background:#2c2355;color:#ffeef8;border-color:#9b8dd1;box-shadow:inset 0 -4px #170d37,0 3px #040328}
-@media(max-width:520px){
-  .bbKing .bbMove button{font-size:clamp(11px,3.26vw,14px);padding-inline:.42em}
-  .bbInbox .bbRow{grid-template-columns:minmax(0,1fr) auto;gap:.22em .45em}
-  .bbInbox .bbRow .bbMove{grid-column:2;grid-row:1/3}
-  .bbInbox .bbRow .bbStake{text-align:left;padding-left:2em}
-  .bbInbox time{display:inline-block;margin-left:.6em}
-}
-@media(max-width:350px){
-  .bbInbox .bbMove{flex-direction:column}
-  .bbInbox .bbMove button{width:5.4em;min-height:39px}
-}
+.bbInbox .bbMove{gap:.38em}
+.bbInbox .bbMove button{width:auto;min-width:4.8em;padding:.32em .7em .4em}
+.bbInbox .bbMove [data-decline]{background:#251d52;color:#ffeef8;border-color:#8a7ec4;box-shadow:inset 0 -4px #150c34,0 3px #040328}
 
-/* One stake picker on the hill drives both ways to start a ranked duel. */
+/* Quick match actions (integrated inside .playDeck) */
 #hillCard .hillNote{font-size:.9em}
 #hillCard .champ strong,#hillCard .stat span{overflow-wrap:anywhere;min-width:0}
 #hillCard .stat b{flex:none}
-.bbChallenge{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55em}
-.bbQuick #createLink{color:#befff3;border-color:#76edde;background:#232467;box-shadow:inset 0 -4px #141242,0 3px #060325}
-.bbQuick{--mint:#77ffdf;padding:.65em .7em;display:grid;grid-template-columns:minmax(0,1fr);gap:.55em;border:2px solid #594397;background:#141044}
+.bbChallenge{display:grid;grid-template-columns:1.18fr 1fr;gap:10px}
+.bbQuick{--mint:#77ffdf;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;border:0;background:none}
 .bbAccess,.bbAccess label{display:flex;align-items:center;gap:.5em}
 .bbQuick .nameSlot,.bbIdentity{flex:1;min-width:0}
 #hillCard .bbQuick :is(input,select){min-width:0;max-width:100%;min-height:42px;padding:.3em;font-size:16px;flex:1;color:#fffce9}
 #hillCard .bbQuick #boardWallet{max-width:8.4em}
-.bbQuick button{min-height:42px;flex:none;padding:.38em .55em;border:2px solid #887dcf;background:#292360;
-  box-shadow:inset 0 -4px #181047,0 3px #060325;color:#acffec;font-size:.88em}
-.bbQuick #quickPost{background:linear-gradient(#ff765f 0 10%,#ff3939 10% 50%,#dd193b 50%);
-  color:#fffce9;border-color:#ffe4d1;box-shadow:inset 0 -4px #a30a34,0 3px #060325;text-shadow:1px 2px #97112e}
-.bbQuick button:focus-visible{outline-offset:2px}
+.bbQuick button{
+  min-height:46px;flex:none;padding:.45em .75em;border:2px solid #887dcf;background:#292360;
+  box-shadow:inset 0 -4px #181047,0 3px #060325;color:#acffec;font-size:.95em;letter-spacing:.03em;
+}
+.bbQuick #quickPost{
+  background:linear-gradient(#ff765f 0 10%,#ff3939 10% 50%,#dd193b 50%);
+  color:#fffce9;border-color:#ffe4d1;box-shadow:inset 0 -4px #a30a34,0 3px #060325;text-shadow:1px 2px #97112e;
+}
+.bbQuick #createLink{
+  color:#befff3;border-color:#76edde;background:#1d205e;
+  box-shadow:inset 0 -4px #11103d,0 3px #060325;
+}
+.bbQuick button:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
 .bbIdentity{display:flex;align-items:baseline;flex-wrap:wrap;gap:.24em .7em;color:var(--mint);overflow-wrap:anywhere}
 .bbIdentity code{font:600 .85em monospace;color:#dcd3ff}
-.bbQuick .bbChallenge button{font-size:clamp(13px,3.7vw,18px);min-height:44px}
-#boardStatus{color:#ffcb91;font-size:.88em;text-align:center;overflow-wrap:anywhere}
+#boardStatus{color:#ffcb91;font-size:.88em;text-align:center;overflow-wrap:anywhere;padding:4px 0 0}
 #boardStatus:empty{display:none}
-@media(max-width:520px){
- .bbQuick{padding:.55em}
- .bbAccess,.bbChallenge,.bbAccess label{gap:.34em}
- .bbQuick button{font-size:clamp(11px,3.25vw,14px);padding-inline:.42em}
- .bbQuick .nameSlot label{font-size:0}
- #hillCard .bbQuick #boardWallet{max-width:100%;width:100%}
- .bbAccess:has(#boardWallet:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) auto}
- .bbAccess:has(#boardWallet:not([hidden])) .nameSlot{grid-column:1/-1}
-}
 #hillCard .bbQuick #boardAccount{display:block;width:100%;min-height:42px;overflow:hidden;text-overflow:ellipsis;
   color:#a8ffeb;border-color:#6ebbae;font:600 16px/1.25 monospace;padding:.4em .52em}
 #boardAccount option:disabled{color:#a2a0bd}
 #accountHelp{display:block;color:#bbf8ff;font-size:.84em;line-height:1.35;overflow-wrap:anywhere;text-align:left}
 
+/* Bottom utility dock on board */
+#hillCard.isBoard #actions{
+  display:flex;flex-wrap:wrap;justify-content:center;gap:10px;
+  margin-top:20px;padding-top:16px;border-top:2px dashed #473a78;
+}
+#hillCard.isBoard #actions .small{
+  min-height:40px;padding:.48em 1.05em;font-size:.9em;
+  border:2px solid #594b94;background:#110d44e8;color:#dfd9ff;
+  box-shadow:inset 0 -3px #1d1552,0 2px #050324;text-shadow:1px 2px #070328;
+}
+#hillCard.isBoard #actions .small:hover{border-color:#ffe04a;color:#ffe04a;background:#1c165c}
+
+/* Room / waiting / funding screens */
+#hillCard:not(.isBoard){width:min(92vw,560px)}
+#hillCard:not(.isBoard) .lineup{
+  background:#090734f4;border:3px solid #8a81d1;
+  box-shadow:0 8px 22px rgba(4,2,24,.6),inset 0 -5px #221957;
+  padding:16px 18px;
+}
+#hillCard:not(.isBoard) .lineup .stat{padding:8px 4px;font-variant-numeric:tabular-nums}
+#hillCard:not(.isBoard) .lineup .stat b[data-status="ready"]{color:#77ffdf}
+#hillCard:not(.isBoard) .lineup .stat b[data-status="waiting"]{color:#ffe04a}
+#hillCard:not(.isBoard) input[readonly]{
+  width:100%;padding:11px 12px;margin:4px 0 8px;
+  background:#070529;border:2px solid #76edde;color:#c9fff5;
+  font:600 13.5px/1.35 ui-monospace,monospace;text-align:center;
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.45);cursor:pointer;
+}
+#hillCard:not(.isBoard) input[readonly]:focus{outline:3px solid #77ffdf;outline-offset:2px}
+#hillCard:not(.isBoard) #actions{
+  display:grid;justify-items:center;gap:12px;margin-top:16px;
+}
+#hillCard:not(.isBoard) #actions .play{margin:4px auto 2px}
+#hillCard:not(.isBoard) #actions .actionRow{
+  display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;
+}
+#hillCard:not(.isBoard) #actions .small:not(.alt){
+  min-height:40px;padding:.45em .95em;font-size:.9em;
+  border:2px solid #594b94;background:#110d44e8;color:#dfd9ff;
+  box-shadow:inset 0 -3px #1d1552,0 2px #050324;
+}
+#hillCard:not(.isBoard) #actions .small:not(.alt):hover{border-color:#ffe04a;color:#ffe04a}
+
 /* Keep the signing account visible and actionable at the top of the card. */
 .bbQuickEmpty{display:none}
 .bbQuickEmpty:has(#boardStatus:not(:empty)){display:grid}
 #pvpIdentity{
-  display:grid;gap:.45em;margin:0 auto .72em;padding:.52em .72em;min-width:0;text-align:left;
+  display:grid;gap:.45em;margin:0 auto .75em;padding:.52em .75em;min-width:0;text-align:left;
   border:2px solid #6e63a6;background:#100e40f2;color:#bbf8ff;
-  box-shadow:0 4px #060325,inset 0 -3px #231a5a;
-  font-size:clamp(13px,1.02vw,16px);line-height:1.35;text-shadow:1px 2px #08042e;
+  box-shadow:0 4px 14px rgba(4,2,24,.55),inset 0 -3px #231a5a;
+  font-size:clamp(13px,1vw,15px);line-height:1.35;text-shadow:1px 2px #08042e;
 }
 #pvpIdentity[data-state="signed-in"]{border-color:#61d9bd}
 #pvpIdentity[data-state="signed-in"] strong{color:#83ffe2}
 #pvpIdentity[data-state="mismatch"]{border-color:#ff8667}
 #pvpIdentity[data-state="mismatch"] strong{color:#ffb491}
 .idBar{display:flex;align-items:center;justify-content:space-between;gap:.65em;flex-wrap:wrap;min-width:0}
-.idMeta{display:grid;gap:.16em;min-width:0;flex:1 1 13em}
+.idMeta{display:grid;gap:.16em;min-width:0;flex:1 1 11em}
 .idTitle{display:flex;align-items:center;flex-wrap:wrap;gap:.25em .55em;min-width:0}
 #pvpIdentity strong{color:#fff8dc;overflow-wrap:anywhere}
 .idProvider{display:inline-flex;align-items:center;gap:.35em;color:#cfc8ff;font-size:.86em;overflow-wrap:anywhere}
@@ -231,14 +379,53 @@
 
 #hillCard .bbSettlements h3{color:#83ffe2}
 #hillCard .bbSettlements .bbMove button{background:#76ffdc;color:#100940;text-shadow:none;box-shadow:inset 0 -4px #319cac,0 3px #040328}
-#hillCard .throne .note{text-wrap:balance}
-#hillCard .battleboard .bbEmpty{padding:0 .6em;text-align:center}
+
+/* Tablet & Mobile breakpoints */
+@media(max-width:920px){
+  #hillCard.isBoard{width:min(94vw,600px);padding-top:clamp(74px,9vh,88px)}
+  .lobbyHead{flex-direction:column;align-items:stretch;text-align:center;gap:12px;margin-bottom:14px}
+  #hillCard.isBoard .lobbyHead h2{text-align:center;font-size:clamp(18px,4.8vw,28px)}
+  #hillCard.isBoard .lobbyHead #pvpIdentity{flex:auto;min-width:0;max-width:none}
+  .lobbyDeck{grid-template-columns:1fr;gap:14px}
+  #hillCard.isBoard .hillBanner{aspect-ratio:3.45}
+}
 @media(max-width:520px){
+  #hillCard.isBoard{width:94vw;font-size:14px}
+  #hillCard.isBoard .throne{--gutter:11px;padding:0 var(--gutter) 11px}
+  #hillCard.isBoard .hillBanner{aspect-ratio:3.2;margin-bottom:9px}
+  .playDeck{padding:12px 11px 13px;gap:10px}
+  #hillCard.isBoard .playDeck .pickGrid{gap:6px}
+  #hillCard.isBoard .playDeck .pickGrid button{height:40px;font-size:13px}
+  .bbChallenge{grid-template-columns:1fr 1fr;gap:8px}
+  .bbQuick button{font-size:clamp(11.5px,3.3vw,14px);padding-inline:.45em;min-height:44px}
+  .bbRow{grid-template-columns:minmax(0,1fr) auto auto;gap:.45em;padding:.5em .55em}
+  .bbRival{grid-template-columns:minmax(0,1fr) auto}
+  .bbWho{gap:.42em}.bbBadge{width:1.45em}
+  .bbMove button{font-size:12px;padding:.32em .55em .38em;min-width:4.8em}
+  .bbRival .bbMove button,.bbKing button[data-king]{min-width:7.8em;padding:.32em .62em .38em;font-size:12px}
+  .bbStake{font-size:.88em}
+  .bbWho b{font-size:.95em}
+  .bbInbox .bbRow{grid-template-columns:minmax(0,1fr) auto;gap:.24em .45em}
+  .bbInbox .bbRow .bbMove{grid-column:2;grid-row:1/3}
+  .bbInbox .bbRow .bbStake{text-align:left;padding-left:1.9em}
+  .bbInbox time{display:inline-block;margin-left:.6em}
   #pvpIdentity{font-size:12px;padding:.46em .58em}
   #pvpIdentity code,#pvpIdentity .idAlert{font-size:12.5px}
   #pvpIdentity .idConnect{width:100%;margin-top:.15em}
   #pvpIdentity[data-state="signed-out"] .idActions{width:100%}
-  #hillCard .throne .note{font-size:clamp(11px,3.15vw,14px)}
+  #hillCard.isBoard #actions{gap:8px;margin-top:16px}
+  #hillCard.isBoard #actions .small{flex:1 1 calc(50% - 8px);padding:.5em .6em;font-size:13px}
   #walletBackdrop{align-items:end;padding:0}
   #walletSheet{width:100%;max-height:90vh;border-inline:0;border-bottom:0;box-shadow:0 -8px 28px rgba(3,1,20,.8),inset 0 -5px #38225c;padding:16px 14px max(18px,env(safe-area-inset-bottom))}
+}
+@media(max-width:430px){
+  .bbRow:not(.bbRival):not(.bbInbox .bbRow){grid-template-columns:minmax(0,1fr) auto;gap:.22em .48em}
+  .bbRow:not(.bbRival):not(.bbInbox .bbRow) .bbMove{grid-column:2;grid-row:1/3}
+  .bbRow:not(.bbRival):not(.bbInbox .bbRow) .bbStake{padding-left:1.9em;text-align:left}
+  .bbRow:not(.bbRival):not(.bbInbox .bbRow) time{display:inline-block;margin:0 0 0 .6em}
+  .bbTop{font-size:clamp(11px,3.2vw,14px)}
+}
+@media(max-width:350px){
+  .bbInbox .bbMove{flex-direction:column}
+  .bbInbox .bbMove button{width:5.4em;min-height:39px}
 }
