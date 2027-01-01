@@ -18,12 +18,12 @@ The [Lean replay program](escrow/lean/Verifier.lean) scored the exhibition 1,449
 
 ### Ranked V3
 
-1. Both wallets sign a funding transaction whose memo binds the match ID, both public turn keys and a SHA-256 commitment to the secret that determines every round’s pitches, including overtime.
+1. New ranked matches use [split escrow](#split-escrow-for-new-matches). Each player signs one transaction for their own entry. Older V2 rooms keep their original shared transaction. Every funding memo binds the match ID, both public turn keys and a SHA-256 commitment to the secret that determines every round’s pitches, including overtime.
 2. Your browser signs each move for a specific match, round and pitch without another wallet prompt. It stores a separate, non-exportable Ed25519 key per wallet in IndexedDB. **Keep using the same browser and keep its site data until the match ends.** Losing that key can prevent you from playing your remaining turns.
-3. At the end, **Signed turns** publishes the secret, signed moves, server timestamps and funding signature alongside the receipt. Anyone can reconstruct the pitch schedule and check the score. The commitment fixes the schedule in advance. The server still chooses the original secret, measures timing and calls forfeits. Signatures cannot establish who physically pressed a key.
-4. When the winner claims, the payout memo commits to the receipt and signed evidence. For a decisive finish in up to 64 rounds, the server also includes the Lean replay instruction after a successful comparison. A score mismatch stops the claim. If replay is unavailable, the game runs longer or someone forfeits, a claim can proceed with the memo alone.
+3. At the end, **Signed turns** publishes the secret, signed moves, server timestamps and funding signatures alongside the receipt. Anyone can reconstruct the pitch schedule and check the score. The commitment fixes the schedule in advance. The server still chooses the original secret, measures timing and calls forfeits. Signatures cannot establish who physically pressed a key.
+4. The payout memo commits to the receipt and signed evidence. For games decided on distance in up to 64 rounds, the server compares the score with the Lean replay. After a successful comparison it includes the replay instruction in the payout transaction. A score mismatch stops the payout. If the replay service is unavailable, the game runs longer or someone forfeits, the payout can proceed with the memo alone. This works for both automatic split payouts and older V2 claims.
 
-The immutable Rust V2 escrow still pays on the winner’s and referee’s signatures. It does not enforce the replay score. The [Lean verifier](escrow/lean/README.md) is read-only. The ranked transaction flow was tested locally without staking real SOL.
+The [Lean verifier](escrow/lean/README.md) is read-only. Both Rust escrow programs rely on the referee to choose the winner. Neither enforces the replay score. The split program has been verified on Mainnet. End-to-end testing used local fixtures without staking real SOL.
 
 To check a ranked result independently, use the 64-character digest from its proof link. The [checker](scripts/check-ranked.cjs) reads the public archive and Solana Mainnet. Set `PVP_MAINNET_RPC` to choose your own HTTPS endpoint.
 
@@ -51,7 +51,7 @@ Two bats are ready to go. Career points unlock four more. Your browser remembers
 Open [PvP](https://www.nukecubafromorbit.com/?pvp=1). Both players get the same six pitches and a wooden bat. Uncaught hits count in feet. If the scores match, both sides get one identical extra pitch at a time until someone wins. No extra entry, no inning limit and no split prize.
 
 - **Free 1v1** lets you bat first and share a link with a friend for 24 hours. Return through **Last duel** in the same browser.
-- **Ranked 1v1** uses Solana Mainnet only. The host sets the entry and the opponent matches it. Choose 0.01, 0.05, 0.1, 0.25, 0.5, 1 or 5 SOL, or enter a custom amount from 0.01 to 5 SOL with up to four decimal places. The lobby shows the entry. Both players see the winner payout before approving the escrow deposit. The host pays the entry network fee. Offers expire after five minutes. An ignored offer costs nothing.
+- **Ranked 1v1** uses Solana Mainnet only. The host sets the entry and the opponent matches it. Choose 0.01, 0.05, 0.1, 0.25, 0.5, 1 or 5 SOL, or enter a custom amount from 0.01 to 5 SOL with up to four decimal places. The lobby shows the entry. Both players see the winner payout before approving the escrow deposit. Each player pays their own entry network fee. Offers expire after five minutes. An ignored offer costs nothing.
 - **Practice** lets you try the pitches solo. Free games and practice leave ranked streaks and career points alone.
 
 In ranked play the server sends one pitch at a time and scores a swing when it arrives. Network latency affects the timing. Once a player finishes an inning, the opponent has five minutes to finish or forfeit. For a free invitation this clock starts when the guest joins. Equal scores go to sudden death for as long as the match is active.
@@ -68,13 +68,13 @@ Entry starts at 0.01 SOL. **Find match** pairs you with the oldest available pla
 
 **Create link** makes an unlisted ranked duel at the selected entry. It stays out of matchmaking and the public board. The first eligible player with the link can join within five minutes. Keep the room open to approve the entry.
 
-**Challenge** invites a specific rival. Use **Join** for an open match or **Accept** for an invitation at the posted entry. Only the named rival can accept a direct challenge. Once matched, review the escrow transaction in your wallet. Play starts automatically when both entries are confirmed. If you dismiss the wallet prompt, use **Approve** to retry.
+**Challenge** invites a specific rival. Use **Join** for an open match or **Accept** for an invitation at the posted entry. Only the named rival can accept a direct challenge. Once matched, review the escrow transaction in your wallet. Play starts automatically when both entries are confirmed. If you dismiss the wallet prompt, use **Pay** to retry.
 
-The server checks the host’s Mainnet balance before listing an offer and checks both wallets at acceptance and before funding. Each wallet must cover the stake, a potential claim fee and the rent reserve. Hosts also need the entry network fee. A balance check does not lock funds. Both players must sign to fund the escrow.
+The server checks the host’s Mainnet balance before listing an offer, both wallets when the players match and each payer before accepting their payment. Each wallet must cover the stake, its network fee and the rent reserve. A balance check does not lock funds. The referee covers the network fee for automatic payouts and refunds.
 
-Use the [live Battleboard](https://www.nukecubafromorbit.com/?pvp=board) for SOL matches. Check the handle and wallet above the hill. If you left the room, choose **Sign entry** beside your existing match. Each player can see who has signed. The transaction can expire before the match closes. When that happens both players must approve the replacement. The game never retries a wallet prompt on its own after a rejection.
+Use the [live Battleboard](https://www.nukecubafromorbit.com/?pvp=board) for SOL matches. Check the handle and wallet above the hill. If you left the room, choose **Pay entry** beside your existing match. Check the payment status for each seat. A finalized payment stays attached to your seat even if the other player’s transaction expires. The game never retries a wallet prompt on its own after a rejection.
 
-If you lose the browser session after funding, sign in with the original wallet. Open **Your escrow** for a pending payout, a claim or an eligible refund. Recovery also works below the minimum entry balance. You still need enough SOL for a network fee to claim or refund. Playing requires the original browser’s turn key.
+If you lose the browser session after funding, sign in with the original wallet. Open **Your escrow** to check pending payouts and refunds. Recovery also works below the minimum entry balance. New matches settle automatically. [Older V2 rooms](#older-v2-rooms) still require a wallet signature and network fee for a claim or refund. Playing requires the original browser’s turn key.
 
 ### Ranked results and payouts
 
@@ -90,11 +90,36 @@ The longest active winning streak holds the crown. Each ranked win adds one, reg
 
 The crown is for bragging rights. Your streak holds while you sit out, however long that takes. Only losing or forfeiting a ranked game breaks it. Each match pays the winner directly after the 3% house fee.
 
-### Player-funded escrow
+### Split escrow for new matches
 
-The [immutable Mainnet program](https://explorer.solana.com/address/77BX7ZKtBoeBmecYFcJq1HmEdoQGA3J8AmsLqqVw7P6M) runs sBPF v3. Ranked entries close if the configured program fails verification or the result signer is missing. Free 1v1 and practice remain open. The [escrow source](escrow/src/lib.rs) was tested locally in LiteSVM. It has not been independently audited. The deployed binary is 11,784 bytes with SHA-256 `bae9b05bf1ae5d9cf74e3cec9daa895087ad20410528f83665be2467a5c8682a`.
+**New ranked rooms use the [immutable Mainnet split program](https://explorer.solana.com/address/GWqL22A5FNWkS5eEww8FG7ZytCY1rZZxDJkV7ogEa9DQ).** The deployed program matches the pinned [Rust build](escrow/split/src/lib.rs). Existing V2 deposits stay in their original escrow. The split program has not been independently audited. A live, two-player match with real stakes has yet to be verified end to end.
 
-Both players sign the same entry transaction. It locks the same chosen stake from each player in a separate program-owned account. The amount is part of the signed transaction, the account address derivation and the on-chain record. The host pays the entry network fee. The referee needs no SOL and has no withdrawal instruction. The game server still decides who won. A dishonest referee could favor either player or withhold a result. Server timing cannot prevent automated swings or collusion.
+Each player signs a separate transaction for their own stake and pays its network fee. Either player can pay first. Both transactions use the same escrow address and funding memo. The room shows each payment as **Unpaid**, **Confirming** or **Paid**, with a link for each finalized deposit. If you decline, use **Pay** in the room or **Pay entry** on the Battleboard. A confirmed payment stays attached to your seat while you wait.
+
+The funding clock starts **when two players match**. The earlier five-minute window for finding an opponent is separate.
+
+| When | What happens |
+| --- | --- |
+| First five minutes | Each seat can pay once. Play starts as soon as both deposits finalize. An early winner sees a countdown until settlement can start. |
+| Funding closes | No further deposits can land. If only one player paid, the referee automatically refunds that player’s stake. The server waits for pending transactions to resolve before deciding which seats paid. |
+| After funding closes and before 24 hours from matchup | With two deposits and a result, the referee automatically pays the winning wallet 97% of both stakes and the house 3%. The winner does not need to sign again. |
+| At 24 hours from matchup | If both stakes remain unsettled, only a full refund to the two original wallets is allowed, even if the game recorded a winner. |
+
+Refunds carry no house fee. Network fees already paid are separate. The program enforces the recipients, amounts and time limits. It relies on the referee to choose the winner and cannot verify the score itself. Automatic settlement needs a running worker, a working RPC and a funded referee. Confirmation may take longer than the countdown.
+
+If the worker is unavailable, anyone can pay the network fee to trigger a split refund once eligible. The [recovery tool](escrow/refund.cjs) reads the finalized account, checks the program and prints the recipients and an unsigned transaction. Use public addresses only. Verify the recipients before signing and sending in your wallet. The caller cannot redirect a refund.
+
+```sh
+node escrow/refund.cjs ESCROW_ADDRESS FEE_PAYER_ADDRESS
+```
+
+For a completed split duel, the [ranked checker](dist/ranked-check.cjs) verifies both funding transactions against the same escrow, checks the deployed program against the pinned build and checks any supplied payout. It still relies on RPC for transaction finality and balances.
+
+### Older V2 rooms
+
+Rooms created with the [immutable V2 program](https://explorer.solana.com/address/77BX7ZKtBoeBmecYFcJq1HmEdoQGA3J8AmsLqqVw7P6M) keep their original escrow and claim rules. This program runs sBPF v3. Ranked entries close if the configured program fails verification or the result signer is missing. Free 1v1 and practice remain open. The [escrow source](escrow/src/lib.rs) was tested locally in LiteSVM. It has not been independently audited. The deployed binary is 11,784 bytes with SHA-256 `bae9b05bf1ae5d9cf74e3cec9daa895087ad20410528f83665be2467a5c8682a`.
+
+Use **Sign entry** on the board or **Approve** in the room. Both players sign the same entry transaction. If the transaction expires, both must approve its replacement. It locks the same chosen stake from each player in a separate program-owned account. The amount is part of the signed transaction, the account address derivation and the on-chain record. The host pays the entry network fee. The V2 transaction does not charge the referee a fee. The game server still decides who won. A dishonest referee could favor either player or withhold a result. Server timing cannot prevent automated swings or collusion.
 
 The game asks the connected winner to approve the payout once when the result appears. If you dismiss the prompt or need to reconnect, use **Claim** with the winning wallet. The winner pays the network fee. The program checks both the referee and winner signatures and sends 97% of the combined entries directly to that wallet and 3% to the house. A claim must land before the displayed deadline, set to 24 hours from matchup. Keep your browser session to resume, see receipts or answer bids. Addresses and receipts are public.
 
@@ -159,7 +184,7 @@ The site [checks](dist/mint-read.cjs) the finalized mint, memo, issuer, tree, me
 
 ## Rust and Lean
 
-The browser and the Vercel referee load the same [Rust engine](rust/src/lib.rs) from [orbital.wasm](dist/orbital.wasm). Rust handles pitches, scoring, bat stats, field movement, replay timing, audio synthesis, queue selection, the crown, match transitions and stake calculations. The [Solana escrow program](escrow/) is a separate Rust build with its existing account format.
+The browser and the Vercel referee load the same [Rust engine](rust/src/lib.rs) from [orbital.wasm](dist/orbital.wasm). Rust handles pitches, scoring, bat stats, field movement, replay timing, audio synthesis, queue selection, the crown, match transitions and stake calculations. The [split escrow](escrow/split/) and [older V2 escrow](escrow/src/) each have their own Rust build and account format.
 
 JavaScript connects the engine to Canvas, Web Audio, inputs, wallet prompts, HTTP, private Blob storage and the Solana SDK. The server independently computes ranked results. Wallet keys stay in the wallet. Turn keys stay in the browser.
 
@@ -190,9 +215,15 @@ For online play, deploy `dist/` as the Vercel project root with no framework pre
 
 The game and verifier use Vercel Web Analytics for page views. The analytics hook sends the page path without query strings or fragments, keeping duel links and replay data out of the page URL.
 
-The production function needs `PVP_ESCROW_PROGRAM` for an immutable loader-v3 program matching the pinned build, `PVP_HOUSE_ADDRESS` set to `7kr6QQYM4aTQNindD5XwEGYpUS3cv5UyUx22ReYen9Q`, and an isolated, unfunded Ed25519 result key in `PVP_REFEREE_KEY` (server-only base64 PKCS#8 DER). Never use a player or house key. Preview deployments ignore these settings. `PVP_MAINNET_RPC` optionally selects an HTTPS endpoint. The server checks genesis, upgrade authority and executable bytes before opening entries. The ledger binds the program, referee and house. Leave these identities stable while matches are active.
+The production function needs `PVP_ESCROW_PROGRAM` for the immutable V2 loader-v3 program matching the pinned build, `PVP_HOUSE_ADDRESS` set to `7kr6QQYM4aTQNindD5XwEGYpUS3cv5UyUx22ReYen9Q`, and an isolated Ed25519 result key in `PVP_REFEREE_KEY` (server-only base64 PKCS#8 DER). Never use a player or house key. Preview deployments ignore these settings. `PVP_MAINNET_RPC` optionally selects an HTTPS endpoint. The server checks genesis, upgrade authority and executable bytes before opening entries. The ledger binds the program, referee and house. Leave these identities stable while matches are active.
 
-Set a random server-only `CRON_SECRET` for production. The every-minute Vercel cron in [vercel.json](dist/vercel.json) processes forfeits and retries signed transactions. The server persists signatures before broadcasting. A claim or refund closes the match account.
+Set a random server-only `CRON_SECRET` for production. The Vercel cron in [vercel.json](dist/vercel.json) runs every minute to process forfeits, automatic settlement and retries of signed transactions. The server persists signatures before broadcasting. A payout or refund closes the match account.
+
+### Production split payments
+
+Vercel production sets `PVP_SPLIT_PROGRAM` to `GWqL22A5FNWkS5eEww8FG7ZytCY1rZZxDJkV7ogEa9DQ` for new rooms. Keep `PVP_ESCROW_PROGRAM` set to the V2 address for older rooms. Keep both program addresses and the same referee configured while matches or settlements are outstanding.
+
+The **referee pays network fees** on automatic payouts and refunds. Fund its public address separately and monitor it. The [entry check](dist/transfers.cjs) requires at least the RPC rent-exempt minimum for a zero-byte account plus 50,000 lamports (0.00005 SOL). Below that threshold new split entries pause. Budget enough to settle every outstanding match. The referee's fee balance is separate from player deposits and the cNFT delegate.
 
 ## Tests
 
@@ -202,8 +233,21 @@ The integration suite uses Node.js, npm and Solana platform-tools v1.54. Set SBF
 npm --prefix dist ci
 npm --prefix tests ci
 ./escrow/build.sh --locked
+./escrow/split/build.sh
 npm --prefix tests test
 ```
+
+To check the split flow separately after installing the dependencies, run these offline tests from the repository root. They use a local Solana VM, a browser wallet double and recorded or simulated RPC responses. No Mainnet keys or SOL are needed.
+
+```sh
+./escrow/split/build.sh
+node tests/split-program.cjs
+node tests/split-state.cjs
+node tests/split-client.cjs
+node tests/split-ranked.cjs
+```
+
+The build produces `escrow/split/target/sbpfv3-solana-solana/release/orbital_split.so`. The pinned binary is 12,648 bytes with SHA-256 `810ef443afc9f13e2d980b60d5af28c17fa2231b7cc62d50699bc61fcefb93c5`. The tests cover independent deposits, both refund deadlines, wallet prompts, matching payment receipts and ranked proof verification.
 
 ## License
 

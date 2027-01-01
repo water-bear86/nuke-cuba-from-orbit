@@ -134,7 +134,8 @@
 #pvpIdentity small{flex-basis:100%;color:#ffd497}
 #pvpIdentity button{padding:.45em .5em;min-height:36px;color:#9fffea;border:2px solid #807ac4;background:#221c55}
 #pvpIdentity:has(code) strong{margin-right:auto}
-#pvpIdentity:has(code) strong:not(:has(+span)){flex-basis:100%;text-align:left}
+#pvpIdentity:has(code) strong:not(:has(+span,+select)){flex-basis:100%;text-align:left}
+#hillCard #pvpProvider{max-width:100%;min-width:0;min-height:42px;padding:.3em .55em;font-size:16px;color:#bfffee}
 #pvpIdentity span{color:#c3baff}
 #hillCard .bbSettlements h3{color:#83ffe2}
 #hillCard .bbSettlements .bbMove button{background:#76ffdc;color:#100940;text-shadow:none;box-shadow:inset 0 -4px #319cac,0 3px #040328}

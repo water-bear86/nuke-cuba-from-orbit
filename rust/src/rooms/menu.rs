@@ -11,6 +11,7 @@ pub(super) fn changed(x: &V) -> bool {
     let fresh = &x["fresh"];
     let shared = [
         "session",
+        "splitProgram",
         "king",
         "own",
         "bids",
@@ -44,6 +45,7 @@ pub(super) fn fight(x: &V) -> Result<V, String> {
         if let Some(room) = rows(&info["own"]).iter().find(|r| r["id"] == id) {
             if room["phase"] == "sign"
                 && room["signed"] == false
+                && can_pay(room)
                 && info["session"]["wallet"].is_string()
                 && seat(room).is_some()
                 && rules::valid(n(&room["terms"]["entry"]))
@@ -186,8 +188,13 @@ pub(super) fn configure(x: &V) -> V {
         if bid {
             body.push_str("<p>Beat the king to break their streak. The longest active streak gets the crown.</p>");
         }
-        body.push_str(r#"<p class="note">We check both SOL balances before entry. Both players sign one escrow deposit. The server calls the winner. Claim within 24 hours of matchup or both stakes become refundable. Host pays the entry network fee. Winner pays the claim network fee.</p>"#);
-        body.push_str(&details(&r["terms"]));
+        if split(r) {
+            body.push_str(r#"<p class="note">Pay your entry once. Play starts when both payments confirm. The house takes 3% of the combined entries.</p>"#);
+            write!(body,r#"<details class="payoutRules"><summary>Payout rules</summary><p>{}</p></details>"#,split_payouts(&r["terms"])).unwrap();
+        } else {
+            body.push_str(r#"<p class="note">We check both SOL balances before entry. Both players sign one escrow deposit. The server calls the winner. Claim within 24 hours of matchup or both stakes become refundable. Host pays the entry network fee. Winner pays the claim network fee.</p>"#);
+            body.push_str(&details(&r["terms"]));
+        }
         if !active {
             body.push_str(WALLET_PICKER);
         }
@@ -215,18 +222,32 @@ pub(super) fn configure(x: &V) -> V {
         "action":if joining{"join"}else{"create"},"mode":if sol{"sol"}else{"free"}})
 }
 
-pub(super) fn rules_page(stake: u64) -> String {
+pub(super) fn rules_page(stake: u64, separate: bool) -> String {
+    let payment = if separate {
+        "Each player makes a separate escrow payment. Funding closes five minutes after matching."
+    } else {
+        "Both players sign one escrow deposit."
+    };
+    let settlement = if separate {
+        "Winnings and refunds go directly to the original wallets."
+    } else {
+        "Claim within 24 hours of matchup. After that, only refunds are available."
+    };
     format!(
         r#"<div class="lineup">
       <p>Same bat, same six pitches. Uncaught hits count in feet. Equal score? One pitch each until someone wins.</p>
       <p>After the first player posts a score, the other has five minutes to reply or forfeits.</p>
       <p><strong>Battleboard</strong><br>Connect your wallet to go online. Sign in once per 12-hour session, then pick a rival or use Find match to pair with another player at your entry. Create link keeps your match off the board. The first eligible player with the link can join. You can decline a direct challenge. Unanswered offers expire after five minutes.</p>
-      <p><strong>Ranked · Mainnet only</strong><br>Pick 0.01 to 5 SOL. Your opponent matches that entry. The challenger sets the price of a seat bid. The king can accept or pass. Both players sign one escrow deposit.</p>
-      <p>The server times each swing and calls the winner. Lag can affect hits. Claim within 24 hours of matchup. After that, only refunds are available.</p>
+      <p><strong>Ranked · Mainnet only</strong><br>Pick 0.01 to 5 SOL. Your opponent matches that entry. The challenger sets the price of a seat bid. The king can accept or pass. {payment}</p>
+      <p>The server times each swing and calls the winner. Lag can affect hits. {settlement}</p>
       <p>The longest active winning streak holds the crown. A loss or forfeit resets your streak. Equal streaks go to whoever got there first.</p>
       <p class="note">Every ranked win counts once at any stake. Sitting out and free games leave your streak intact.</p>
       <p class="ruleEnd">{}</p>
     </div>"#,
-        payouts(&rules::terms(stake))
+        if separate {
+            split_payouts(&rules::terms(stake))
+        } else {
+            payouts(&rules::terms(stake))
+        }
     )
 }

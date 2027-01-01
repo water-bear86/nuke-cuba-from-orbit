@@ -76,7 +76,9 @@ function evidence(room,receipt){
       }
     }
   }
-  return {version:3,funding:room.deposit,memo:memoText,entropy:room.entropy,
+  const split=room.splitProgram?{splitProgram:room.splitProgram,guestFunding:room.entries?.[1]?.sig||room.guestDeposit}:{};
+  if(room.splitProgram)requireProof(split.guestFunding&&split.guestFunding!==room.deposit);
+  return {version:3,funding:room.deposit,...split,memo:memoText,entropy:room.entropy,
     turnKeys:room.turnKeys,turns:room.attestations,receiptDigest:digest(receipt)};
 }
 function resultMemo(proof){

@@ -6,4 +6,5 @@ node_modules/
 tests/screenshots/
 
 escrow/target/
+escrow/split/target/
 rust/target/

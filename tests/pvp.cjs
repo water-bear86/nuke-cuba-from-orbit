@@ -19,7 +19,7 @@ function account(id){
  if(!accounts.has(id)){
    const pair=generateKeyPairSync('ed25519');
    const wallet=bs58.encode(pair.publicKey.export({type:'spki',format:'der'}).subarray(-32));
-   if(!['Referee','Program','Loader','Poor'].includes(id))vm.airdrop(wallet,100_000_000_000n);
+   if(!['Referee','Program','Loader','Poor','Split','SplitLoader'].includes(id))vm.airdrop(wallet,100_000_000_000n);
    accounts.set(id,{key:pair.privateKey,wallet});
  }
  return accounts.get(id);
@@ -64,7 +64,7 @@ const rpc=async(method,params)=>{
    const isProgram=params[0]===program;
    if(!isProgram&&params[0]!==loader){
      const acc=vm.getAccount(params[0]);
-     return {value:acc?{owner:acc.programAddress,data:[Buffer.from(acc.data).toString('base64'),'base64']}:null};
+     return {context:{slot:123},value:acc?.exists?{owner:acc.programAddress,lamports:Number(acc.lamports),executable:acc.executable,data:[Buffer.from(acc.data).toString('base64'),'base64']}:null};
    }
    const buf=isProgram?Buffer.concat([Buffer.from([2,0,0,0]),bs58.decode(loader)]):Buffer.concat([Buffer.alloc(45),binary]);
    if(!isProgram){buf[0]=3;buf[12]=+mutable}
@@ -95,7 +95,7 @@ const rpc=async(method,params)=>{
  throw Error(method);
 };
 const referee=account('Referee').key.export({format:'der',type:'pkcs8'}).toString('base64');
-const game=handler(store,rpc,()=>now,referee,FEE_ADDRESS,program);
+let game=handler(store,rpc,()=>now,referee,FEE_ADDRESS,program);
 function turnBody(id,action,data){
  if(['create','bid','challenge','join'].includes(action))return {turnKey:account('key-'+id).wallet};
  if(action!=='swing')return {};
@@ -536,5 +536,99 @@ async function duel(a,b,winner,bid,stake){
  assert.equal(rawBalance(host.escrow),2*stake);
  assert.deepEqual([balance(a),balance(b),txCount],[before[0]-stake-10000,before[1]-stake,before[2]+1]);
  console.log('PASS expired wallet approval clears both signatures, fresh approvals fund exactly once and unlock play');
+ }
+ {
+ const splitProgram=account('Split').wallet,splitLoader=account('SplitLoader').wallet;
+ const splitBin=require('node:fs').readFileSync(require('node:path').join(__dirname,'../escrow/split/target/sbpfv3-solana-solana/release/orbital_split.so'));
+ vm.addProgram(splitProgram,splitBin);
+ let missingStatus=false,transactionHistory=null;
+ const splitRpc=async(method,args)=>{
+   if(missingStatus&&method==='getSignatureStatuses')return {value:[null]};
+   if(missingStatus&&method==='getTransaction')return transactionHistory;
+   if(method==='getAccountInfo'&&[splitProgram,splitLoader].includes(args[0])){
+     const executable=args[0]===splitProgram;
+     const bytes=executable?Buffer.concat([Buffer.from([2,0,0,0]),bs58.decode(splitLoader)]):Buffer.concat([Buffer.alloc(45),splitBin]);
+     if(!executable)bytes[0]=3;
+     return {value:{owner:'BPFLoaderUpgradeab1e11111111111111111111111',executable,data:[bytes.toString('base64'),'base64']}};
+   }
+   if(method==='getFeeForMessage')return {value:5000};
+   return rpc(method,args);
+ };
+ const makeGame=()=>handler(store,splitRpc,()=>now,referee,FEE_ADDRESS,program,splitProgram);
+ game=makeGame();
+ assert.equal((await board()).enabled,false);
+ vm.airdrop(account('Referee').wallet,2000000n);
+ game=makeGame();
+ assert.equal((await board()).enabled,true);
+ const mode='sol',stake=Stakes.min;
+ async function pair(a,b){
+   const room=(await call(a,'create',{mode,stake,login:login(a)})).id;
+   const guest=await call(b,'join',{mode,stake,room,login:login(b)});
+   assert.equal(guest.splitProgram,splitProgram);
+   return guest;
+ }
+ async function submit(id,room){
+   const offer=await call(id,'preflight',{mode,room});
+   const tx=getTransactionDecoder().decode(Buffer.from(offer.entry,'base64'));
+   const {key,wallet}=account(id);
+   assert.deepEqual(Object.keys(tx.signatures),[wallet]);
+   const signed=encode({...tx,signatures:{[wallet]:sign(null,tx.messageBytes,key)}});
+   const payment={mode,room,blockhash:offer.fundingId,signed};
+   const pending=await call(id,'sign',payment);
+   assert.equal(pending.entryStates[pending.seat],'pending');
+   return payment;
+ }
+ const a='Jake',b='Jane',guest=await pair(a,b),room=guest.id;
+ const house=rawBalance(FEE_ADDRESS),before=[balance(a),balance(b),txCount],fees=balance('Referee');
+ const payment=await submit(b,room);
+ blockHeight+=200;vm.expireBlockhash();now+=100000;
+ game=makeGame();
+ missingStatus=true;
+ const delayed=await call(b,'status',{mode,room});
+ assert.deepEqual(delayed.entryStates,['unpaid','pending']);
+ transactionHistory={transaction:[payment.signed,'base64'],meta:{err:null}};
+ const first=await call(b,'sign',payment);
+ missingStatus=false;
+ assert.deepEqual(first.entryStates,['unpaid','paid']);
+ assert.equal(rawBalance(guest.escrow),stake);
+ assert.equal(txCount,before[2]+1);
+ assert.equal(first.phase,'sign');
+ assert.equal(balance(b),before[1]-stake-5000);
+ await submit(a,room);
+ const play=await call(a,'status',{room,mode});
+ assert.equal(play.phase,'play');
+ assert.equal(rawBalance(guest.escrow),2*stake);
+ assert.equal(balance(a),before[0]-stake-5000);
+ now+=41000;
+ await atBat(a,room,0,1);await atBat(b,room,0,0);
+ const result=await call(a,'status',{mode,room});
+ assert.equal(result.phase,'final');assert.equal(result.winner,0);assert(!result.paid);
+ assert.equal(result.turnProof.guestFunding,first.entryPayments[1]);
+ assert.equal(result.turnProof.splitProgram,splitProgram);
+ await assert.rejects(call(a,'prepareClaim',{mode,room}),/automatically/);
+ now=guest.refundAt-86100000+1000;vm.expireBlockhash();
+ game=makeGame();
+ await tick();await tick();await tick();
+ assert(book().rooms[room].paid);
+ assert.equal(txCount,before[2]+3);
+ assert.equal(rawBalance(guest.escrow),0);
+ assert.equal(balance(a),before[0]-stake-5000+Stakes.terms(stake).prize);
+ assert.equal(balance(b),before[1]-stake-5000);
+ assert.equal(rawBalance(FEE_ADDRESS),house+Stakes.terms(stake).house);
+ assert.equal(balance('Referee'),fees-5000);
+ console.log('PASS two independent wallets, different blockhashes, server restarts, signed turns and one automatic offline winner payout');
+ const lone=await pair('Finn','Jill'),original=balance('Jill'),sent=txCount;
+ await submit('Jill',lone.id);
+ await tick();
+ assert.equal(rawBalance(lone.escrow),stake);
+ now+=301000;vm.expireBlockhash();
+ await tick();await tick();await tick();
+ assert(book().rooms[lone.id].refunded);
+ assert.equal(balance('Jill'),original-5000);
+ assert.equal(txCount,sent+2);
+ assert.equal(rawBalance(lone.escrow),0);
+ assert.equal(rawBalance(FEE_ADDRESS),house+Stakes.terms(stake).house);
+ assert.equal(balance('Referee'),fees-10000);
+ console.log('PASS solo guest receives full automatic refund, no house cut or claim prompt');
  }
 })().catch(e=>{console.error(e);process.exitCode=1});

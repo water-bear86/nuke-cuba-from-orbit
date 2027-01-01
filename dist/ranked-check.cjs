@@ -3,33 +3,40 @@ const {verify,createPublicKey}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const bs58=require('bs58').default;
 const {getCompiledTransactionMessageEncoder}=require('@solana/transaction-messages');
-const {FEE_ADDRESS,GENESIS,derive,rpc}=require('./transfers.cjs');
+const {FEE_ADDRESS,GENESIS,derive,rpc,verifyProgram,compile,validateEntryMessage}=require('./transfers.cjs');
 const {evidence,digest,resultMemo}=require('./turn-proof.cjs');
 const {call}=require('./orbital.js');
 const verifier=require('./mainnet-replay.cjs');
-const program='77BX7ZKtBoeBmecYFcJq1HmEdoQGA3J8AmsLqqVw7P6M';
+const legacyProgram='77BX7ZKtBoeBmecYFcJq1HmEdoQGA3J8AmsLqqVw7P6M';
 const memo='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 const system='11111111111111111111111111111111';
+const budget='ComputeBudget111111111111111111111111111111';
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 const decode=s=>Buffer.from(bs58.decode(s));
 
-async function finalized(request,sig,text,op,receipt){
+async function finalized(request,sig,text,op,receipt,split){
   check(typeof sig==='string'&&decode(sig).length===64,'Invalid transaction signature.');
   const raw=await request('getTransaction',[sig,{encoding:'json',commitment:'finalized',maxSupportedTransactionVersion:0}]);
   const {transaction,meta,slot}=raw||{};
   check(meta?.err===null&&transaction?.signatures?.[0]===sig&&Number.isSafeInteger(slot),
     'Successful finalized transaction unavailable.');
   const {header,accountKeys:keys,instructions, recentBlockhash}=transaction.message;
-  const hasReplay=!!op&&instructions.length===3;
-  check((raw.version??'legacy')==='legacy'&&header.numRequiredSignatures===2&&
-    transaction.signatures.length===2&&(instructions.length===2||hasReplay),'Unexpected transaction shape.');
-  const [ix,note,replay]=instructions;
+  const program=split?.splitProgram??legacyProgram;
+  const payout=op===1||op===2,entry=op===4||op===5;
+  // Budget instructions are allowed only on a split wallet payment. Validate
+  // the complete signed bytes, including every budget instruction, below.
+  const core=entry?instructions.filter(ix=>keys[ix.programIdIndex]!==budget):instructions;
+  const hasBudget=core.length!==instructions.length,hasReplay=payout&&core.length===3;
+  const required=split?1:2;
+  check((raw.version??'legacy')==='legacy'&&header.numRequiredSignatures===required&&
+    transaction.signatures.length===required&&(core.length===2||hasReplay),'Unexpected transaction shape.');
+  const [ix,note,replay]=core;
   check(keys[ix.programIdIndex]===program&&ix.accounts.length===6&&
     keys[note.programIdIndex]===memo&&note.accounts.length===0&&decode(note.data).equals(Buffer.from(text)),
     'Escrow program or signed memo mismatch.');
   const accounts=ix.accounts.map(i=>keys[i]);
   const [pot,host,guest,referee,house,sys]=accounts;
-  const count=hasReplay?9:8;
+  const count=hasReplay||hasBudget?9:8;
   check(house===FEE_ADDRESS&&sys===system&&new Set([...accounts,program,memo]).size===8&&
     keys.length===count&&new Set(keys).size===count,'Unexpected escrow accounts.');
   if(hasReplay){
@@ -46,12 +53,16 @@ async function finalized(request,sig,text,op,receipt){
     check(scores.winner===receipt.winner&&scores.scores.every((n,i)=>n===receipt.players[i].score.feet),
       'Score disagrees with the replay.');
   }
-  const signers=op?[accounts[op],referee]:[host,guest];
-  check(keys[0]===signers[0]&&keys[1]===signers[1],'Incorrect transaction signers.');
-  // Re-encode the exact public message and authenticate both signatures locally.
+  const signers=split?[entry?accounts[op-3]:referee]:payout?[accounts[op],referee]:[host,guest];
+  check(signers.every((key,i)=>keys[i]===key),'Incorrect transaction signers.');
+  if(split&&payout){
+    check(header.numReadonlySignedAccounts===0&&header.numReadonlyUnsignedAccounts===keys.length-5&&
+      [pot,host,guest,referee,house].every(k=>keys.indexOf(k)<5),'Unexpected settlement accounts.');
+  }
+  // Re-encode the exact public message and authenticate all signatures locally.
   const message=getCompiledTransactionMessageEncoder().encode({
     version:'legacy',staticAccounts:keys,lifetimeToken:recentBlockhash,
-    header:{numSignerAccounts:2,numReadonlySignerAccounts:header.numReadonlySignedAccounts,
+    header:{numSignerAccounts:required,numReadonlySignerAccounts:header.numReadonlySignedAccounts,
       numReadonlyNonSignerAccounts:header.numReadonlyUnsignedAccounts},
     instructions:instructions.map(i=>({programAddressIndex:i.programIdIndex,
       accountIndices:i.accounts,data:decode(i.data)}))
@@ -68,7 +79,12 @@ async function finalized(request,sig,text,op,receipt){
   const terms=call('rules.terms',stake);
   check(terms&&Number.isSafeInteger(refundAt),'Invalid escrow terms.');
   const players=[{wallet:host},{wallet:guest}];
-  check(pot===await derive({program,referee,players,id,refundAt,stake}),'Escrow address mismatch.');
+  const room={...split,program,referee,players,id,refundAt,stake,escrow:pot,scoring:3};
+  check(pot===await derive(room),'Escrow address mismatch.');
+  if(entry){
+    const expected=compile(room,op,signers[0],{blockhash:recentBlockhash});
+    validateEntryMessage(expected,message);
+  }
   // Safe integer deltas, with the transaction fee charged to the payer.
   const delta=key=>{
     const i=keys.indexOf(key);
@@ -76,11 +92,19 @@ async function finalized(request,sig,text,op,receipt){
     check([a,b,meta.fee].every(Number.isSafeInteger),'Inexact balance data.');
     return b-a+(i===0?meta.fee:0);
   };
-  if(op){
+  if(payout){
     const dust=meta.preBalances[keys.indexOf(pot)]-stake*2;
+    // Legacy escrow credits surplus to the host. Split escrow pays the winner.
+    const guestDust=split&&op===2?dust:0;
     check(dust>=0&&delta(pot)===-2*stake-dust&&delta(house)===terms.house&&
-      delta(host)===(op===1?terms.prize:0)+dust&&delta(guest)===(op===2?terms.prize:0),
+      delta(host)===(op===1?terms.prize:0)+(dust-guestDust)&&
+      delta(guest)===(op===2?terms.prize:0)+guestDust&&
+      (!split||delta(referee)===0),
       'Payout amounts disagree with the winner or fee.');
+  }else if(entry){
+    check(delta(host)===(op===4?-stake:0)&&delta(guest)===(op===5?-stake:0)&&
+      delta(pot)===stake&&delta(house)===0&&delta(referee)===0,
+      'Deposit amounts disagree with the stake.');
   }else{
     check(delta(host)===-stake&&delta(guest)===-stake&&delta(pot)===2*stake,
       'Deposit amounts disagree with the stake.');
@@ -90,22 +114,36 @@ async function finalized(request,sig,text,op,receipt){
 
 async function checkRanked(expected,{receipt,proof,payout},request=rpc){
   check(digest(receipt)===expected&&proof?.receiptDigest===expected,'Receipt digest mismatch.');
-  const {entropy,turnKeys,turns,funding}=proof;
+  const {entropy,turnKeys,turns,funding,guestFunding,splitProgram}=proof;
   const commitment=digest(['NCFO3',receipt.id,entropy]);
-  const rebuilt=evidence({id:receipt.id,winner:receipt.winner,deposit:funding,entropy,turnKeys,
+  const rebuilt=evidence({id:receipt.id,winner:receipt.winner,deposit:funding,guestDeposit:guestFunding,splitProgram,entropy,turnKeys,
     commitment,attestations:turns},receipt);
   check(isDeepStrictEqual(rebuilt,proof),'Turn evidence mismatch.');
   const result=call('receipt.verify',receipt);
   check(await request('getGenesisHash',[])===GENESIS,'Expected Solana Mainnet.');
-  const entry=await finalized(request,funding,rebuilt.memo,0);
+  const split=splitProgram?{splitProgram,entropy,turnKeys,commitment}:null;
+  if(split){
+    check(typeof splitProgram==='string'&&splitProgram.length<=44&&decode(splitProgram).length===32,
+      'Invalid split program address.');
+    // A proof may name a deployed address, never select the approved binary.
+    await verifyProgram(request,splitProgram,true);
+  }
+  const entry=await finalized(request,funding,rebuilt.memo,split?4:0,null,split);
   check(entry.id===receipt.id&&!turnKeys.some(k=>k===entry.host||k===entry.guest),'Invalid room binding.');
+  let fundingSlot=entry.slot,guestInfo={};
+  if(split){
+    const guest=await finalized(request,guestFunding,rebuilt.memo,5,null,split);
+    check(guest.pot===entry.pot,'Guest payment belongs to another escrow.');
+    guestInfo={guestFunding,guestFundingSlot:guest.slot};
+    fundingSlot=Math.max(entry.slot,guest.slot);
+  }
   let settlement=null;
   if(payout!==null){
-    settlement=await finalized(request,payout,resultMemo(rebuilt),result.winner+1,receipt);
-    check(settlement.pot===entry.pot&&settlement.slot>=entry.slot,'Payout belongs to another escrow.');
+    settlement=await finalized(request,payout,resultMemo(rebuilt),result.winner+1,receipt,split);
+    check(settlement.pot===entry.pot&&settlement.slot>=fundingSlot,'Payout belongs to another escrow.');
   }
-  return {digest:expected,program,escrow:entry.pot,referee:entry.referee,
-    funding,fundingSlot:entry.slot,payout,payoutSlot:settlement?.slot??null,
+  return {digest:expected,program:splitProgram??legacyProgram,escrow:entry.pot,referee:entry.referee,
+    funding,fundingSlot,...guestInfo,payout,payoutSlot:settlement?.slot??null,
     onChainReplay:settlement?.hasReplay?verifier.program:null,
     status:settlement?'Finalized payout verified':'Funding verified. No payout supplied.',
     winnerSeat:result.winner,winnerWallet:result.winner?entry.guest:entry.host,

@@ -27,6 +27,15 @@ fn n(v: &V) -> u64 {
 fn seat(d: &V) -> Option<usize> {
     d["seat"].as_u64().filter(|&s| s < 2).map(|v| v as usize)
 }
+fn split(d: &V) -> bool {
+    d["splitProgram"].is_string()
+}
+fn can_pay(d: &V) -> bool {
+    !split(d)
+        || (d["signed"] == false
+            && d["recovered"] != true
+            && seat(d).is_some_and(|i| d["entryStates"][i] == "unpaid"))
+}
 fn valid_intent(data: &V, intent: &V) -> bool {
     data["mode"] == "sol"
         && data["recovered"] != true
@@ -49,6 +58,9 @@ fn changed(previous: &V, d: &V) -> bool {
         "paid",
         "players",
         "signed",
+        "splitProgram",
+        "entryStates",
+        "entryPayments",
         "otherSigned",
         "fundingRenewed",
         "settlementStatus",
@@ -64,6 +76,10 @@ fn changed(previous: &V, d: &V) -> bool {
     ]
     .iter()
     .any(|&k| previous[k] != d[k])
+        || (split(d)
+            && d["phase"] == "final"
+            && n(&previous["time"]) < n(&d["refundAt"]).saturating_sub(86_100_000)
+            && n(&d["time"]) >= n(&d["refundAt"]).saturating_sub(86_100_000))
 }
 fn configure(d: &V) -> bool {
     d["seat"] == -1
@@ -84,6 +100,7 @@ fn route(x: &V) -> V {
         if valid_intent(d, &x["intent"])
             && x["intent"]["approved"] == true
             && d["phase"] == "play"
+            && (!split(d) || d["entryStates"] == json!(["paid", "paid"]))
             && d["round"] == 0
             && d["turn"]["index"] == 0
             && d["turn"]["pitch"].is_null()
@@ -118,6 +135,11 @@ fn payouts(terms: &V) -> String {
     <br>At {entry} SOL each, the winner gets {prize} SOL and the house gets {house} SOL.\
     <br>The host pays the entry network fee. The winner pays the claim network fee. Refunds return both stakes in full. The caller pays the refund network fee.")
 }
+fn split_payouts(terms: &V) -> String {
+    let [entry, prize, house] =
+        ["entry", "prize", "house"].map(|key| rules::format(n(&terms[key])));
+    format!("<strong>Payouts</strong><br>Each player pays {entry} SOL plus their network fee. The winner gets {prize} SOL automatically. The house gets {house} SOL (3% of both entries). The loser gets 0 SOL. If only one entry arrives before funding closes, that stake is refunded automatically.")
+}
 fn details(terms: &V) -> String {
     format!(
         r#"<details class="payoutRules"><summary>Payout rules</summary><p>{}</p></details>"#,
@@ -138,14 +160,19 @@ fn room(x: &V) -> V {
     let seat = seat(d);
     let winner = d["winner"].as_u64().filter(|&i| i < 2).map(|i| i as usize);
     let sol = d["mode"] == "sol";
+    let separate = sol && split(d);
     let phase = d["phase"].as_str().unwrap_or("");
     let extra = n(&d["round"]) > 0;
     let queued = d["queued"] == true;
     let open = phase == "open";
     let signing = phase == "sign" && seat.is_some();
-    let refund = present(&d["refunded"]) || d["canRefund"] == true;
+    let refund = present(&d["refunded"])
+        || d["canRefund"] == true
+        || (separate && d["claimPending"] == true && matches!(phase, "expired" | "closed"));
     let title = if present(&d["refunded"]) {
         "REFUNDED"
+    } else if refund && separate {
+        "REFUNDING"
     } else if refund {
         "REFUND READY"
     } else if winner.is_some() {
@@ -175,6 +202,14 @@ fn room(x: &V) -> V {
         let p = &players[i];
         let value = if p.is_null() {
             "Waiting".to_owned()
+        } else if signing && separate {
+            match d["entryStates"][i].as_str() {
+                Some("paid") => "Paid",
+                Some("pending") => "Confirming",
+                Some("unpaid") => "Unpaid",
+                _ => "Checking",
+            }
+            .to_owned()
         } else if signing {
             let field = if seat == Some(i) {
                 "signed"
@@ -216,10 +251,19 @@ fn room(x: &V) -> V {
     let mut button =
         |action: &str, label: &str, class: &str| buttons.push(json!([action, label, class]));
     let mut end = &V::Null;
+    let funding_end = json!(n(&d["refundAt"]).saturating_sub(86_100_000));
     let mut poll = true;
     let mut target = V::Null;
     let retrying = d["settlementStatus"] == "retrying";
-    if refund {
+    if separate && refund {
+        if present(&d["refunded"]) {
+            body.push_str("<p>Paid entries refunded.</p>");
+            body.push_str(&receipt(&d["refunded"]));
+            poll = false;
+        } else {
+            body.push_str("<p>Refunding paid entries automatically.</p>");
+        }
+    } else if refund {
         if let Some(i) = winner {
             write!(
                 body,
@@ -265,6 +309,11 @@ fn room(x: &V) -> V {
             }
             if present(&d["paid"]) {
                 body.push_str(&receipt(&d["paid"]));
+            } else if separate && n(&d["time"]) < n(&funding_end) {
+                end = &funding_end;
+                body.push_str("<p>Payout starts automatically when funding closes.</p>");
+            } else if separate {
+                body.push_str("<p>Sending winnings to the winner’s wallet automatically.</p>");
             } else if d["claimPending"] == true {
                 body.push_str(if retrying {
                     "<p>Retrying the signed claim. No need to sign again.</p>"
@@ -281,9 +330,24 @@ fn room(x: &V) -> V {
         if !sol {
             button("free", "New duel", "small alt");
         }
+    } else if separate && matches!(phase, "closed" | "expired") {
+        body.push_str("<p>Match closed. Any paid entries are refunded automatically.</p>");
+        poll = false;
     } else if phase == "closed" {
         body.push_str("<p>Entry closed. No duel funded.</p>");
         poll = false;
+    } else if signing && separate {
+        body.push_str(r#"<p class="note">3% house fee. Each player pays once plus their network fee. If only one pays before time runs out, that stake is refunded automatically.</p>"#);
+        end = &funding_end;
+        if d["claimPending"] == true || n(&d["time"]) >= n(&funding_end) {
+            body.push_str("<p>Funding closed. Checking payments…</p>");
+        } else if can_pay(d) {
+            button("approve", &format!("Pay {entry} SOL"), "play");
+        } else if seat.is_some_and(|i| d["entryStates"][i] == "paid") {
+            body.push_str("<p>Entry paid. Play starts when both payments confirm.</p>");
+        } else {
+            body.push_str("<p>Confirming your entry. No need to pay again.</p>");
+        }
     } else if signing {
         if d["fundingRenewed"] == true {
             body.push_str("<p><strong>Previous approval expired.</strong> Both players need to sign the new transaction.</p>");
@@ -306,7 +370,11 @@ fn room(x: &V) -> V {
             "<p>Confirming both entries on Mainnet…</p>"
         });
     } else if d["recovered"] == true && phase == "play" {
-        body.push_str("<p>Entry confirmed. Play in the browser where you entered. You can claim or refund here when eligible.</p>");
+        body.push_str(if separate {
+            "<p>Play in the browser where you entered. Payouts and refunds are automatic.</p>"
+        } else {
+            "<p>Entry confirmed. Play in the browser where you entered. You can claim or refund here when eligible.</p>"
+        });
         end = &d["deadline"];
     } else if seat.is_some() && (!d["seed"].is_null() || !d["turn"].is_null()) {
         if extra {
@@ -355,19 +423,29 @@ fn room(x: &V) -> V {
         body.push_str("<p>Waiting for the other player…</p>");
         end = &d["deadline"];
     }
-    if sol && seat.is_some() && present(&d["payment"]) {
+    let mut deposited = present(&d["payment"]);
+    if separate && seat.is_some() {
+        for i in 0..2 {
+            let payment = &d["entryPayments"][i];
+            if d["entryStates"][i] == "paid" && present(payment) {
+                deposited = true;
+                let owner = if seat == Some(i) { "Your" } else { "Rival’s" };
+                write!(body,r#"<p class="note"><a target="_blank" rel="noopener" href="https://explorer.solana.com/tx/{}">{owner} confirmed payment ↗</a></p>"#,text(payment)).unwrap();
+            }
+        }
+    } else if sol && seat.is_some() && deposited {
         write!(body, r#"<p class="note"><a target="_blank" rel="noopener" href="https://explorer.solana.com/tx/{}">View confirmed deposit ↗</a></p>"#, text(&d["payment"])).unwrap();
     }
     if sol
         && seat.is_some()
         && present(&d["escrow"])
-        && present(&d["payment"])
+        && deposited
         && phase != "closed"
         && !present(&d["paid"])
         && !present(&d["refunded"])
     {
         write!(body,r#"<p class="note"><a target="_blank" rel="noopener" href="https://explorer.solana.com/address/{}">Match escrow ↗</a>"#,text(&d["escrow"])).unwrap();
-        if !refund {
+        if !refund && !separate {
             write!(
                 body,
                 "<br>Claim by {}. After that, both entries are refundable.",
@@ -378,10 +456,16 @@ fn room(x: &V) -> V {
         body.push_str("</p>");
     }
     if sol && open && seat.is_some() {
-        body.push_str(r#"<p class="note">No SOL deposited. Both players must join and sign.</p>"#);
+        body.push_str(if separate {
+            r#"<p class="note">Both players pay separately after matching. The house takes 3% of the combined entries.</p>"#
+        } else {
+            r#"<p class="note">No SOL deposited. Both players must join and sign.</p>"#
+        });
     }
     if !end.is_null() {
-        let label = if signing {
+        let label = if separate && (signing || winner.is_some()) {
+            "Funding closes in"
+        } else if signing {
             "Match closes in"
         } else if d["deadline"].is_null() {
             "Offer expires in"
@@ -390,7 +474,7 @@ fn room(x: &V) -> V {
         };
         write!(body, r#"<p class="note">{label} <time></time></p>"#).unwrap();
     }
-    if seat.is_some() && (signing || open) {
+    if seat.is_some() && ((signing && !separate) || open) {
         button(
             "cancel",
             if open && queued {
@@ -419,7 +503,11 @@ fn room(x: &V) -> V {
         && intent["approved"] != true
         && signing
         && d["signed"] != true
-        && present(&d["entry"]);
+        && if separate {
+            can_pay(d) && d["claimPending"] != true && n(&d["time"]) < n(&funding_end)
+        } else {
+            present(&d["entry"])
+        };
     json!({"title":title,"body":body,"buttons":buttons,"period":period,"end":end,"target":target,
         "retain":valid&&!consume,"prompt":consume&&x["hidden"]!=true})
 }
@@ -432,7 +520,8 @@ pub fn dispatch(action: &str, x: V) -> Result<V, String> {
         "rooms.changed" => json!(menu::changed(&x)),
         "rooms.fight" => menu::fight(&x)?,
         "rooms.configure" => menu::configure(&x),
-        "rooms.rules" => json!(menu::rules_page(n(&x))),
+        "rooms.rules" if split(&x) => json!(menu::rules_page(n(&x["stake"]), true)),
+        "rooms.rules" => json!(menu::rules_page(n(&x), false)),
         "rooms.payouts" => json!(payouts(&x)),
 
         _ => return Err("Unknown room operation.".into()),

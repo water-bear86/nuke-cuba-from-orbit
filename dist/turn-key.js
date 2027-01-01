@@ -74,8 +74,10 @@ const TurnKey=(()=>{
 
   // Read only the legacy wire format emitted by the escrow adapter. A matching
   // substring in a different instruction or a signature is not a signed memo.
-  function review(wire,room,offer,publicKey){
+  function review(wire,room,offer,publicKey,feeWallet){
     const check=ok=>{if(!ok)throw Error(mismatch)};
+    const split=typeof room.splitProgram==='string';
+    check(offer.splitProgram===room.splitProgram);
     const keys=offer.turnKeys;
     check(Array.isArray(keys)&&keys.length===2&&keys[0]!==keys[1]&&
       keys.every((key,i)=>/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(key)&&key===room.turnKeys?.[i])&&
@@ -99,13 +101,32 @@ const TurnKey=(()=>{
       check(b>0&&b<128);
       return (a&127)+128*b;
     }
-    check(wire.length<=1232&&count()===2);
-    read(128); // Two signature slots.
-    check(byte()===2&&byte()===0); // Legacy, two writable signers.
-    byte(); // Read-only unsigned accounts.
+    const signers=split?1:2;
+    check(wire.length<=1232&&count()===signers);
+    read(64*signers);
+    check(byte()===signers&&byte()===0); // Legacy, writable signers.
+    const readonly=byte();
     const accounts=Array.from({length:count()},()=>address(read(32)));
-    check(accounts[0]===room.players[0].wallet&&accounts[1]===room.players[1].wallet);
-    read(32); // Recent blockhash.
+    const blockhash=address(read(32));
+    let escrowAccounts,deposit;
+    if(split){
+      const engine=typeof module==='undefined'?Orbital:require('./orbital.js');
+      const stake=room.terms?.entry,terms=engine.call('rules.terms',stake);
+      check(terms&&['entry','prize','house'].every(k=>room.terms[k]===terms[k]&&offer.terms?.[k]===terms[k]));
+      check([0,1].includes(room.seat)&&room.players?.length===2&&offer.players?.length===2&&
+        room.players.every((p,i)=>offer.players[i].wallet===p.wallet)&&
+        room.refundAt===offer.refundAt&&room.refundAt%1000===0&&room.referee===offer.referee&&
+        room.escrow===offer.escrow&&blockhash===offer.fundingId);
+      escrowAccounts=[room.escrow,room.players[0].wallet,room.players[1].wallet,
+        room.referee,feeWallet,'11111111111111111111111111111111'];
+      // Kit can reorder writable accounts relative to the signer. Check
+      // privileges here and check instruction account positions below.
+      check(accounts.length===8&&new Set(accounts).size===8&&readonly===5&&
+        accounts[0]===room.players[room.seat].wallet&&
+        accounts.slice(0,3).every(k=>escrowAccounts.slice(0,3).includes(k))&&
+        new Set([...escrowAccounts,room.splitProgram,memoProgram]).size===8);
+      deposit=[4+room.seat,...engine.call('rules.identity',{id:room.id,refundAt:room.refundAt,stake})];
+    }else check(accounts[0]===room.players[0].wallet&&accounts[1]===room.players[1].wallet);
     check(count()===2);
     let memos=0;
     for(let i=0;i<2;i++){
@@ -114,7 +135,11 @@ const TurnKey=(()=>{
       const indices=read(count());
       check(indices.every(index=>index<accounts.length));
       const data=read(count());
-      if(program===memoProgram){
+      if(split&&i===0){
+        check(program===room.splitProgram&&indices.length===6&&indices.every((index,j)=>accounts[index]===escrowAccounts[j]));
+        check(data.length===29&&data.every((b,j)=>b===deposit[j]));
+      }else if(program===memoProgram){
+        if(split)check(indices.length===0);
         check(data.length===expected.length&&data.every((b,j)=>b===expected[j]));
         memos++;
       }

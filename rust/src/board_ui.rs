@@ -141,6 +141,10 @@ impl Board {
             host
         };
         let phase = text(&r["phase"]);
+        let split = r["splitProgram"].is_string();
+        let seat = usize::from(r["seat"] == 1);
+        let own_state = text(&r["entryStates"][seat]);
+        let rival_state = text(&r["entryStates"][1 - seat]);
         let settlement = text(&r["settlement"]);
         let amount_key = if settlement == "claim" {
             "prize"
@@ -150,6 +154,7 @@ impl Board {
         let amount = format!("{} SOL", rules::format(count(&r["terms"][amount_key])));
         let subtitle = if group == Group::Settlement {
             match settlement {
+                _ if split => "Settling automatically",
                 "refund" => "Refund ready",
                 "claim" => "Winnings ready",
                 _ => "Confirming",
@@ -157,6 +162,10 @@ impl Board {
             .into()
         } else if mine {
             match phase {
+                "sign" if split && own_state == "paid" => "Entry paid",
+                "sign" if split && own_state == "pending" => "Confirming",
+                "sign" if split && rival_state == "paid" => "Rival paid",
+                "sign" if split => "Matched",
                 "sign" if r["signed"] == true => "Waiting for rival",
                 "sign" if r["fundingRenewed"] == true => "Sign again",
                 "sign" if r["otherSigned"] == true => "Rival signed",
@@ -172,8 +181,17 @@ impl Board {
         } else {
             streak(&r["streak"])
         };
-        let mut controls = if group == Group::Own && phase == "sign" && r["signed"] == false {
-            button("room", id, "Sign entry", &format!("{name} at {amount}"))
+        let mut controls = if group == Group::Own
+            && phase == "sign"
+            && r["signed"] == false
+            && (!split || (own_state == "unpaid" && r["recovered"] != true))
+        {
+            button(
+                "room",
+                id,
+                if split { "Pay entry" } else { "Sign entry" },
+                &format!("{name} at {amount}"),
+            )
         } else if mine {
             button("room", id, "View", name)
         } else if !self.enabled {

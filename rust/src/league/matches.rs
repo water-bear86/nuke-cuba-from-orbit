@@ -121,6 +121,7 @@ fn open(book: &mut V, a: &V, player: V, now: u64) -> Outcome {
     let action = string(&b["action"]);
     let id = &a["id"];
     let stake = number(&b["stake"]);
+    let split_program = &a["bank"]["splitProgram"];
     let link_only = action == "create" && b["linkOnly"] == true;
     let queued = action == "create" && !link_only && b["match"] == true;
     if queued {
@@ -129,6 +130,7 @@ fn open(book: &mut V, a: &V, player: V, now: u64) -> Outcome {
             .filter(|(_, r)| {
                 let host = &r["players"][0];
                 r["queued"] == true
+                    && &r["splitProgram"] == split_program
                     && r["linkOnly"] != true
                     && r["phase"] == "open"
                     && r["bid"].is_null()
@@ -206,6 +208,9 @@ fn open(book: &mut V, a: &V, player: V, now: u64) -> Outcome {
     // transactions must finish with the version their host originally saw.
     let mut room = json!({"id":key,"mode":"sol","scoring":3,"phase":"open","bid":bid,"queued":queued,
         "stake":stake,"round":0,"expires":now+TURN,"players":[player]});
+    if split_program.is_string() {
+        room["splitProgram"] = split_program.clone();
+    }
     if !target.is_null() {
         room["target"] = target;
     }
@@ -278,12 +283,21 @@ fn apply_inner(book: &mut V, a: &V, now: u64) -> Outcome {
     let mut result = json!({"room":key,"seat":index});
     match action {
         "status" => {
-            if index.is_some() && r["phase"] == "sign" && now >= number(&r["funding"]["checkAt"]) {
+            if index.is_some()
+                && r["phase"] == "sign"
+                && !board::split(r)
+                && now >= number(&r["funding"]["checkAt"])
+            {
                 result["effect"] = "check".into();
             }
             return Ok(result);
         }
         "cancel" => {
+            require(
+                !board::entries_started(r),
+                409,
+                "Payment started. Unmatched entries are refunded automatically.",
+            )?;
             require(
                 (index.is_some() || board::invited(book, r, id))
                     && matches!(string(&r["phase"]), "open" | "sign"),
@@ -306,6 +320,11 @@ fn apply_inner(book: &mut V, a: &V, now: u64) -> Outcome {
                 b["stake"] == r["stake"],
                 409,
                 "Match the posted stake or refresh the offer.",
+            )?;
+            require(
+                !board::split(r) || r["splitProgram"] == a["bank"]["splitProgram"],
+                409,
+                "Entry program unavailable. Refresh the board.",
             )?;
             let (wallet, player) = identity(a, book)?;
             require(
@@ -346,6 +365,38 @@ fn apply_inner(book: &mut V, a: &V, now: u64) -> Outcome {
         _ => {}
     }
     let i = index.ok_or("403:You are a spectator.")?;
+    if board::split(r) {
+        match action {
+            "prepareClaim" | "claim" => return Err("409:This match settles automatically.".into()),
+            "preflight" | "sign" => {
+                require(
+                    r["phase"] == "sign" && now < number(&r["expires"]),
+                    409,
+                    "Entry closed.",
+                )?;
+                require(
+                    r["splitProgram"] == a["bank"]["splitProgram"]
+                        && r["program"] == r["splitProgram"]
+                        && array(&r["entries"]).len() == 2
+                        && i < 2,
+                    503,
+                    "Entry program unavailable.",
+                )?;
+                if !r["entries"][i].is_null() {
+                    // A retried POST must not prepare or replace a second payment.
+                    return Ok(result);
+                }
+                if action == "preflight" {
+                    book["rooms"][key]["entryOffered"] = true.into();
+                    result["effect"] = "prepareEntry".into();
+                } else {
+                    result["effect"] = "submitEntry".into();
+                }
+                return Ok(result);
+            }
+            _ => {}
+        }
+    }
     match action {
         "prepareClaim" => result["effect"] = "offer".into(),
         "claim" => {
@@ -469,6 +520,35 @@ pub(super) fn advance(mut a: V) -> Outcome {
     let payout = a["payout"] == true;
     let field = if payout { "payout" } else { "funding" };
     let sig = &a["tx"]["sig"];
+    if let Some(entry) = a.get("entrySeat").filter(|v| !v.is_null()) {
+        let Some(i @ 0..=1) = entry.as_u64() else {
+            return Ok(book);
+        };
+        let i = i as usize;
+        if payout
+            || !board::split(r)
+            || r["phase"] != "sign"
+            || !sig.is_string()
+            || r["entries"][i]["sig"] != *sig
+            || r["entries"][i]["finalized"] == true
+        {
+            return Ok(book);
+        }
+        r["entries"][i] = if paid {
+            json!({"sig":sig,"finalized":true})
+        } else {
+            V::Null
+        };
+        if r["entries"][0]["finalized"] == true && r["entries"][1]["finalized"] == true {
+            remove(r, "entryOffered");
+            r["deposit"] = r["entries"][0]["sig"].clone();
+            r["phase"] = "play".into();
+            rounds::start(r, now, &a["seed"])?;
+        } else {
+            board::expire_entries(r, now);
+        }
+        return Ok(book);
+    }
     if !sig.is_string() || r[field]["sig"] != *sig || (!payout && r["phase"] != "confirm") {
         return Ok(book);
     }
@@ -514,7 +594,9 @@ pub(super) fn view(a: &V) -> Outcome {
     };
     let funding = &r["funding"];
     let signed = seat.is_some_and(|i| !funding["sigs"][i].is_null());
-    let refundable = !r["deposit"].is_null()
+    let split = board::split(r);
+    let refundable = !split
+        && !r["deposit"].is_null()
         && r["paid"].is_null()
         && r["refunded"].is_null()
         && r["refundAt"].as_u64().is_some_and(|end| now >= end);
@@ -528,7 +610,10 @@ pub(super) fn view(a: &V) -> Outcome {
     for (field, v) in [
         ("payment", r.get("deposit")),
         ("king", book["king"].get("name")),
-        ("fundingId", funding["hash"].get("blockhash")),
+        (
+            "fundingId",
+            funding["hash"].get("blockhash").filter(|_| !split),
+        ),
         ("targetName", r["target"].get("name")),
     ] {
         if let Some(value) = v {
@@ -541,8 +626,18 @@ pub(super) fn view(a: &V) -> Outcome {
     data["direct"] = (!r["target"].is_null()).into();
     data["queued"] = (r["queued"] == true).into();
     data["signed"] = signed.into();
-    board::signing_status(&mut data, r, original);
-    data["claimPending"] = (!r["payout"].is_null()).into();
+    if split {
+        data["splitProgram"] = r["splitProgram"].clone();
+        if seat.is_some() && !r["referee"].is_null() {
+            data["referee"] = r["referee"].clone();
+        }
+    }
+    board::signing_status(&mut data, r, if split { seat } else { original });
+    let settling = split
+        && matches!(string(&r["phase"]), "final" | "expired")
+        && r["paid"].is_null()
+        && r["refunded"].is_null();
+    data["claimPending"] = (settling || !r["payout"].is_null()).into();
     data["canRefund"] = refundable.into();
     if a["body"]["action"] == "swing" {
         if let Some(i) = seat {
@@ -558,6 +653,181 @@ pub(super) fn view(a: &V) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const KEY: &str = "0123456789abcdef01234567";
+
+    fn split_book() -> V {
+        let mut book = board::empty();
+        book["rooms"][KEY] = json!({"id":KEY,"mode":"sol","phase":"sign","stake":rules::MIN,
+            "expires":TURN,"refundAt":DAY,"splitProgram":"split","program":"split","referee":"judge",
+            "entries":[null,null],"players":[{"name":"Alice","id":"a","wallet":"alice"},
+            {"name":"Bob","id":"b","wallet":"bob"}]});
+        book
+    }
+
+    fn request(book: &V, id: &str, action: &str, now: u64) -> Outcome {
+        apply(
+            json!({"book":book,"bank":{"splitProgram":"split"},"now":now,"id":id,
+            "body":{"action":action,"room":KEY}}),
+        )
+    }
+
+    fn deposit(book: &V, i: usize, sig: &str, status: &str, now: u64) -> V {
+        advance(
+            json!({"book":book,"room":KEY,"now":now,"entrySeat":i,"tx":{"sig":sig},
+            "status":status,"seed":75}),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn split_queue_only_pairs_matching_programs() {
+        let enqueue = |book: &V, id: &str, key: &str, bank: V| {
+            apply(
+                json!({"book":book,"id":id,"verified":id,"uid":key,"bank":bank,"now":17,
+                "body":{"action":"create","stake":rules::MIN,"name":id,"login":{},"match":true}}),
+            )
+            .unwrap()
+        };
+        let legacy = enqueue(
+            &board::empty(),
+            "Legacy",
+            "111111111111111111111111",
+            json!({}),
+        );
+        let bank = json!({"splitProgram":"split"});
+        let host = enqueue(&legacy["book"], "Alice", KEY, bank.clone());
+        assert_eq!(host["effect"], "host");
+        assert_eq!(host["book"]["rooms"][KEY]["splitProgram"], "split");
+        let guest = enqueue(&host["book"], "Bob", "222222222222222222222222", bank);
+        assert_eq!(guest["effect"], "join");
+        assert_eq!(guest["room"], KEY);
+        assert_eq!(guest["book"]["rooms"][KEY]["expires"], 17 + TURN);
+        assert_eq!(
+            guest["book"]["rooms"][string(&legacy["room"])]["phase"],
+            "open"
+        );
+    }
+
+    #[test]
+    fn split_entries_are_independent_and_start_once() {
+        let plan = request(&split_book(), "a", "preflight", 1).unwrap();
+        assert_eq!(plan["effect"], "prepareEntry");
+        assert_eq!(plan["seat"], 0);
+        let mut book = plan["book"].clone();
+        assert!(request(&book, "b", "cancel", 2).is_err());
+        assert_eq!(
+            request(&book, "a", "sign", 3).unwrap()["effect"],
+            "submitEntry"
+        );
+        book["rooms"][KEY]["entries"] =
+            json!([{"sig":"alpha","wire":"secret"},{"sig":"beta","wire":"secret"}]);
+        let pending = request(&book, "a", "status", 4).unwrap();
+        assert!(pending["effect"].is_null());
+        assert!(request(&book, "b", "sign", 5).unwrap()["effect"].is_null());
+        assert_eq!(deposit(&book, 0, "beta", "paid", 6)["rooms"], book["rooms"]);
+        book = deposit(&book, 1, "beta", "paid", 7);
+        book = deposit(&book, 1, "beta", "failed", 8);
+        book = deposit(&book, 0, "alpha", "failed", 9);
+        assert_eq!(
+            book["rooms"][KEY]["entries"],
+            json!([null,{"sig":"beta","finalized":true}])
+        );
+        assert_eq!(
+            request(&book, "a", "preflight", 10).unwrap()["effect"],
+            "prepareEntry"
+        );
+        assert!(request(&book, "b", "preflight", 10).unwrap()["effect"].is_null());
+        book["rooms"][KEY]["entries"][0] = json!({"sig":"retry","wire":"secret"});
+        book = deposit(&book, 0, "alpha", "paid", 11);
+        assert_eq!(book["rooms"][KEY]["phase"], "sign");
+        book = deposit(&book, 0, "retry", "paid", TURN + 1);
+        let room = &book["rooms"][KEY];
+        assert_eq!(room["phase"], "play");
+        assert_eq!(room["deposit"], "retry");
+        assert_eq!(room["players"][0]["start"], TURN + 1);
+        assert_eq!(
+            deposit(&book, 0, "retry", "paid", TURN + 2)["rooms"][KEY],
+            *room
+        );
+        for action in ["prepareClaim", "claim"] {
+            assert!(request(&book, "a", action, TURN + 3).is_err());
+        }
+    }
+
+    #[test]
+    fn split_protects_wallet_prompts_and_private_recovery() {
+        let mut book = request(&split_book(), "a", "preflight", 1).unwrap()["book"].clone();
+        book["rooms"][KEY]["bid"] = "prior".into();
+        let mut duel = json!({"phase":"play","ended":4,"winner":0,"stake":rules::MIN,"id":"duel",
+            "players":[{"name":"Carol","wallet":"carol","id":"c"},{"wallet":"dan","id":"d"}]});
+        board::settle(&mut book, &mut duel, &json!("next"));
+        assert_eq!(book["rooms"][KEY]["phase"], "sign");
+        assert!(request(&book, "b", "sign", TURN).is_err());
+        let closed = request(&book, "b", "status", TURN).unwrap();
+        assert_eq!(closed["book"]["rooms"][KEY]["phase"], "closed");
+        book["rooms"][KEY]["entries"][0] = json!({"sig":"alpha","wire":"secret"});
+        assert!(board::recoverable(&book, &json!("alice")));
+        assert!(!board::recoverable(&book, &json!("bob")));
+        board::presence(
+            &mut book,
+            "new",
+            5,
+            &json!("user"),
+            Some(("alice", "Alice")),
+        );
+        for action in ["sign", "preflight", "cancel"] {
+            assert!(request(&book, "new", action, 6).is_err());
+        }
+        let recovered = view(&json!({"book":book,"room":KEY,"id":"new"})).unwrap();
+        assert_eq!(recovered["referee"], "judge");
+        let lobby = board::lobby(&book, &json!("new"));
+        for row in [&recovered, &lobby["own"][0]] {
+            assert_eq!(row["splitProgram"], "split");
+            assert_eq!(row["entryStates"], json!(["pending", "unpaid"]));
+            assert_eq!(row["signed"], true);
+            assert_eq!(row["otherSigned"], false);
+            assert_eq!(row["recovered"], true);
+            assert!(row.get("fundingId").is_none());
+            assert!(!row.to_string().contains("secret"));
+        }
+        let spectator = view(&json!({"book":book,"room":KEY,"id":"unrelated"})).unwrap();
+        assert!(spectator.get("entryStates").is_none());
+        assert!(spectator.get("referee").is_none());
+    }
+
+    #[test]
+    fn split_expiry_waits_for_pending_and_keeps_unmatched_deposit_until_refund() {
+        let mut book = split_book();
+        book["rooms"][KEY]["entries"] =
+            json!([{"sig":"alpha","wire":"secret"},{"sig":"beta","wire":"secret"}]);
+        book = deposit(&book, 1, "beta", "paid", 7);
+        assert!(request(&book, "b", "cancel", 8).is_err());
+        board::reconcile(&mut book, TURN, &V::Null);
+        assert_eq!(book["rooms"][KEY]["phase"], "sign");
+        book = deposit(&book, 0, "alpha", "failed", TURN + 1);
+        assert_eq!(book["rooms"][KEY]["phase"], "expired");
+        assert!(book["rooms"][KEY]["deposit"].is_null());
+        board::reconcile(&mut book, DAY * 5, &V::Null);
+        assert_eq!(
+            board::lobby(&book, &json!("b"))["latest"][0]["settlement"],
+            "pending"
+        );
+        let receipt = view(&json!({"book":book,"room":KEY,"id":"b"})).unwrap();
+        assert_eq!(receipt["canRefund"], false);
+        assert_eq!(receipt["claimPending"], true);
+        book["rooms"][KEY]["payout"] = json!({"op":3,"sig":"refund"});
+        book = advance(
+            json!({"book":book,"room":KEY,"now":DAY*5,"tx":{"sig":"refund"},
+            "payout":true,"status":"paid"}),
+        )
+        .unwrap();
+        assert_eq!(book["rooms"][KEY]["refunded"], "refund");
+        assert_eq!(book["house"], 0);
+        assert!(!board::recoverable(&book, &json!("bob")));
+        board::reconcile(&mut book, DAY * 8, &V::Null);
+        assert!(book["rooms"].get(KEY).is_none());
+    }
 
     #[test]
     fn signing_progress_is_private_and_resets_on_expiry() {

@@ -65,12 +65,19 @@ class ChallengeLobby {
   identityAccount(expected){
     const wallets=this.wallets();
     const mainnet=w=>(w?.accounts||[]).filter(a=>a.chains.includes('solana:mainnet'));
-    const provider=wallets.includes(this.preferredWallet)?this.preferredWallet:
-      wallets.find(w=>mainnet(w).some(a=>a.address===expected))||wallets.find(w=>mainnet(w).length)||wallets[0];
+    const preferred=wallets.includes(this.preferredWallet)?this.preferredWallet:null;
+    const remembered=expected&&this.read('provider');
+    const matches=wallets.filter(w=>expected&&mainnet(w).some(a=>a.address===expected));
+    // A provider name is a hint only. Never change a pinned signing address.
+    // A deliberate picker choice overrides discovery until it is disconnected.
+    const explicit=preferred&&this.providerChoice?.provider===preferred&&this.providerChoice.wallet===expected;
+    const provider=explicit?preferred:
+      matches.find(w=>w===preferred)||matches.find(w=>w.name===remembered)||matches[0]||
+      preferred||wallets.find(w=>w.name===remembered)||wallets.find(w=>mainnet(w).length)||wallets[0];
     const accounts=mainnet(provider);
-    const selected=this.card.querySelector('#boardAccount')?.value||expected||this.selectedAddress;
+    const selected=expected||this.card.querySelector('#boardAccount')?.value||this.selectedAddress;
     const account=accounts.find(a=>a.address===selected)||accounts[0];
-    return {provider,address:account?.address};
+    return {provider,address:account?.address,wallets};
   }
   renderIdentity(){
     const line=this.card.querySelector('#pvpIdentity');
@@ -78,7 +85,8 @@ class ChallengeLobby {
     const session=this.activeSession(),wallet=session?.wallet;
     const match=this.identityRoom;
     const seatWallet=match?.mode==='sol'&&[0,1].includes(match.seat)?match.players?.[match.seat]?.wallet:null;
-    const {provider,address}=this.identityAccount(wallet||seatWallet);
+    const pinned=seatWallet||wallet;
+    const {provider,address,wallets}=this.identityAccount(pinned);
     const different=wallet&&address&&wallet!==address;
     const wrongMatch=seatWallet&&seatWallet!==(wallet||address);
     line.dataset.state=different||wrongMatch?'mismatch':session?'signed-in':'signed-out';
@@ -88,7 +96,21 @@ class ChallengeLobby {
       node.textContent=text;line.append(node);return node;
     };
     add('strong',session?'Signed in · @'+session.name:this.info?'Signed out':'Checking sign-in…');
-    if(provider?.name)add('span',provider.name);
+    if(pinned&&wallets.length>1&&!this.card.querySelector('#boardWallet')){
+      const picker=add('select','');
+      picker.id='pvpProvider';picker.setAttribute('aria-label','Signing wallet provider');
+      wallets.forEach((w,i)=>picker.add(new Option(w.name,String(i))));
+      picker.selectedIndex=wallets.indexOf(provider);
+      picker.onchange=()=>{
+        const chosen=wallets[picker.selectedIndex];
+        if(!picker.isConnected||!chosen)return;
+        if(this.busy!==this.version){
+          this.preferredWallet=chosen;
+          this.providerChoice={provider:chosen,wallet:pinned};
+        }
+        this.renderIdentity();
+      };
+    }else if(provider?.name)add('span',provider.name);
     const displayed=wallet||address;
     if(displayed){
       const code=add('code',displayed),copy=add('button','Copy');
@@ -326,7 +348,7 @@ class ChallengeLobby {
         const current=await this.request('status',{mode:'sol',room:offer.id});
         if(this.version!==rev)return;
         if(current.mode!=='sol'||current.id!==offer.id||current.seat!==offer.seat||
-            current.terms?.entry!==offer.terms.entry||current.recovered||
+            current.terms?.entry!==offer.terms.entry||current.splitProgram!==offer.splitProgram||current.recovered||
             current.players?.[current.seat]?.wallet!==session.wallet||
             this.activeSession()?.wallet!==session.wallet)
           throw Error('Entry changed. Refresh the match before signing.');
@@ -343,7 +365,8 @@ class ChallengeLobby {
       [...list.map(x=>[Stakes.format(x.terms.entry)+' SOL · '+x.names.join(' vs ')+(x.bid?' ★':''),()=>this.open(x.id),'small alt']),['Back',()=>this.open()]]);
   }
   rules(){
-    this.show('THE RULES',Orbital.call('rooms.rules',this.stake),[['Back to hill',()=>this.open()]]);
+    const splitProgram=this.info?.splitProgram;
+    this.show('THE RULES',Orbital.call('rooms.rules',splitProgram?{stake:this.stake,splitProgram}:this.stake),[['Back to hill',()=>this.open()]]);
   }
   nameBox(current){
     const el=this.card.querySelector('.nameSlot');
@@ -502,8 +525,7 @@ class ChallengeLobby {
   async login(list,rev,expected){
     if(!this.info.enabled||this.info.network!=='solana:mainnet')throw Error('Ranked entries are closed.');
     const index=this.card.querySelector('select[aria-label="Solana wallet"]')?.selectedIndex;
-    const w=expected?list.find(x=>x.accounts?.some(a=>a.address===expected))||
-      (list.includes(this.preferredWallet)?this.preferredWallet:list[0]):list[index>=0?index:0];
+    const w=expected?this.identityAccount(expected).provider:list[index>=0?index:0];
     if(!w)throw Error('Open the game in a Solana wallet browser with Mainnet enabled.');
     const selected=expected||this.card.querySelector('#boardAccount')?.value;
     let account=w.accounts?.find(a=>a.address===selected&&a.chains.includes('solana:mainnet'));
@@ -547,6 +569,8 @@ class ChallengeLobby {
     const info=await this.request('presence',{mode:'sol',name,login});
     if(this.version!==rev)return;
     if(info.session?.wallet!==login.wallet)throw Error('Please reconnect your wallet.');
+    if(this.preferredWallet?.name)this.save('provider',this.preferredWallet.name);
+    this.providerChoice=null;
     this.info=info;
     this.renderIdentity();
     return info.session;
@@ -590,7 +614,7 @@ class ChallengeLobby {
     if(rev===this.version)this.open();
   }
   canPromptClaim(room){
-    if(document.hidden||this.info?.network!=='solana:mainnet'||room.mode!=='sol'||
+    if(room.splitProgram||document.hidden||this.info?.network!=='solana:mainnet'||room.mode!=='sol'||
        room.phase!=='final'||![0,1].includes(room.seat)||room.seat!==room.winner||
        !room.payment||room.paid||room.refunded||room.canRefund||room.claimPending||
        !room.escrow||!(room.terms?.prize>0)||!(room.refundAt>Date.now()+(this.offset||0)))return false;
@@ -599,6 +623,16 @@ class ChallengeLobby {
   }
   async sign(room,rev,claim=false,automatic=false){
     const wallet=room.players[room.seat].wallet;
+    const split=typeof room.splitProgram==='string';
+    if(split){
+      if(claim||room.mode!=='sol'||room.phase!=='sign'||room.recovered||room.signed!==false||
+          room.entryStates?.[room.seat]!=='unpaid'||room.claimPending||
+          room.splitProgram!==this.info.splitProgram||!this.info.feeWallet||
+          this.activeSession()?.wallet!==wallet)
+        throw Error('Check your wallet and refresh the match before paying.');
+      if(!(room.refundAt-86_100_000>Date.now()+(this.offset||0)))
+        throw Error('Funding closed. Refresh the match.');
+    }
     const w=this.identityAccount(wallet).provider;
     if(!w||this.info.network!=='solana:mainnet')throw Error('Reconnect your Mainnet wallet.');
     const connected=w.accounts.find(x=>x.address===wallet&&x.chains.includes('solana:mainnet'));
@@ -607,9 +641,10 @@ class ChallengeLobby {
     const account=connected||await this.connect(w,wallet);
     if(account?.address!==wallet)throw Error('Use the same wallet that entered this match.');
     if(this.version!==rev)return;
-    if(!claim)this.card.querySelector('#hint').textContent='Checking both balances…';
-    const offer=await this.request(claim?'prepareClaim':'preflight',{room:room.id,mode:'sol',blockhash:room.fundingId});
+    if(!claim)this.card.querySelector('#hint').textContent=split?'Checking your payment…':'Checking both balances…';
+    const offer=await this.request(claim?'prepareClaim':'preflight',{room:room.id,mode:'sol',blockhash:split?undefined:room.fundingId});
     if(this.version!==rev)return;
+    if(offer.splitProgram!==room.splitProgram)throw Error('Entry changed. Refresh the match before signing.');
     if(claim){
       // A winner's claim and a refund are distinct instructions. A changed
       // response must never switch the requested operation under a player.
@@ -633,22 +668,29 @@ class ChallengeLobby {
           ![0,1].every(i=>room.players[i]?.wallet&&offer.players?.[i]?.wallet===room.players[i].wallet)||
           offer.terms?.entry!==room.terms.entry||offer.escrow!==room.escrow)
         throw Error('Entry changed. Refresh the match before signing.');
-      if(offer.phase!=='sign'||offer.signed||offer.fundingId!==room.fundingId||
+      if(split){
+        if(offer.phase!=='sign'||offer.signed!==false||offer.entryStates?.[room.seat]!=='unpaid'||offer.claimPending){
+          this.room(offer);return;
+        }
+        if(!offer.entry||!offer.fundingId)throw Error('Payment unavailable. Refresh the match.');
+      }else if(offer.phase!=='sign'||offer.signed||offer.fundingId!==room.fundingId||
           !offer.entry||offer.entry!==room.entry){this.room(offer);return}
     }
     const transaction=Uint8Array.from(atob(claim?offer.claim:offer.entry),c=>c.charCodeAt(0));
-    const reviewed=!claim&&(room.turnKeys||offer.turnKeys||room.scoring===3||offer.scoring===3);
+    const reviewed=!claim&&(split||room.turnKeys||offer.turnKeys||room.scoring===3||offer.scoring===3);
     if(reviewed){
       const seatKey=offer.turnKeys?.[room.seat];
       if(!seatKey)throw Error('Missing turn keys. Refresh the match.');
       const signer=await TurnKey.open(wallet,seatKey);
       if(this.version!==rev)return;
-      TurnKey.review(transaction,room,offer,signer.publicKey);
+      TurnKey.review(transaction,room,offer,signer.publicKey,this.info.feeWallet);
     }
+    if(split&&(this.activeSession()?.wallet!==wallet||room.refundAt-86_100_000<=Date.now()+(this.offset||0)))
+      throw Error('Wallet session or funding window expired. Refresh the match.');
     if(connected&&!w.accounts.some(a=>a.address===wallet&&a.chains.includes('solana:mainnet')))
       throw Error('Wallet changed. Switch back to the wallet that entered this match.');
     if(document.hidden)throw Error('Return to the match to approve in your wallet.');
-    this.card.querySelector('#hint').textContent=claim&&!room.canRefund?
+    this.card.querySelector('#hint').textContent=split?'Approve your '+Stakes.format(room.terms.entry)+' SOL entry in your wallet.':claim&&!room.canRefund?
       'Approve in your wallet to receive '+Stakes.format(room.terms.prize)+' SOL. You pay the network fee.':
       'Review in your wallet.';
     let signedTransaction;
@@ -657,17 +699,22 @@ class ChallengeLobby {
       const [result]=await w.features['solana:signTransaction'].signTransaction({account,transaction:transaction.slice(),chain:'solana:mainnet'});
       signedTransaction=result?.signedTransaction;
     }catch(error){
-      if(!claim&&/missing signature|signature verification failed/i.test(error?.message))
+      if(!split&&!claim&&/missing signature|signature verification failed/i.test(error?.message))
         throw Error('This entry needs two signatures. Use a wallet that supports partial signing.');
       throw error;
     }
     if(this.version!==rev)return;
     if(!signedTransaction?.length)throw Error('The wallet returned no signature. Check the selected account.');
-    if(reviewed)TurnKey.checkApproval(transaction,signedTransaction,room.seat);
+    if(split){
+      // Wallets may add priority fee instructions. The server validates the
+      // final signed message and its permitted compute budget changes.
+      if(signedTransaction.length>1232||signedTransaction[0]!==1||!signedTransaction.subarray(1,65).some(Boolean))
+        throw Error('Missing payment signature. Check your wallet.');
+    }else if(reviewed)TurnKey.checkApproval(transaction,signedTransaction,room.seat);
     const signed=btoa(String.fromCharCode(...signedTransaction));
     let data;
     try{
-      data=await this.request(claim?'claim':'sign',{room:room.id,mode:'sol',blockhash:room.fundingId,signed});
+      data=await this.request(claim?'claim':'sign',{room:room.id,mode:'sol',blockhash:split?offer.fundingId:room.fundingId,signed});
     }catch(error){
       if(this.version!==rev)return;
       if(error.status&&!error.busy&&error.status<500&&error.status!==409)throw error;
@@ -676,7 +723,7 @@ class ChallengeLobby {
       if(this.version!==rev)return;
       if(!current||current.id!==room.id||current.seat!==room.seat||
           (claim?!current.claimPending&&!current.refunded&&!current.paid:
-            current.phase==='sign'&&!current.signed&&current.fundingId===room.fundingId))throw error;
+            current.phase==='sign'&&!current.signed&&(split||current.fundingId===room.fundingId)))throw error;
       data=current;
     }
     if(rev!==this.version)return;

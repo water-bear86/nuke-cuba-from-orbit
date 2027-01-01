@@ -7,7 +7,7 @@ const store=storage(production);
 let config;
 try{config=configuration()}catch{console.error('Trophy configuration invalid. Minting disabled.')}
 const proofs=results(store,config);
-const run=handler(store,undefined,Date.now,production?process.env.PVP_REFEREE_KEY:undefined,production?process.env.PVP_HOUSE_ADDRESS:undefined,production?process.env.PVP_ESCROW_PROGRAM:undefined);
+const run=handler(store,undefined,Date.now,production?process.env.PVP_REFEREE_KEY:undefined,production?process.env.PVP_HOUSE_ADDRESS:undefined,production?process.env.PVP_ESCROW_PROGRAM:undefined,production?process.env.PVP_SPLIT_PROGRAM:undefined);
 module.exports=async function pvp(req,res){
   res.setHeader('Cache-Control','private, no-store');
   try{

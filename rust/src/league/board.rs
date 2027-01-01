@@ -10,11 +10,62 @@ pub(super) fn active(r: &V) -> bool {
     matches!(string(&r["phase"]), "open" | "sign" | "confirm" | "play")
 }
 
+pub(super) fn split(r: &V) -> bool {
+    r["splitProgram"].is_string()
+}
+
+fn entry_state(entry: &V) -> &'static str {
+    if !entry["sig"].is_string() {
+        "unpaid"
+    } else if entry["finalized"] == true {
+        "paid"
+    } else {
+        "pending"
+    }
+}
+
+fn has_entry(r: &V) -> bool {
+    split(r) && array(&r["entries"]).iter().any(|e| e["sig"].is_string())
+}
+
+// From the first wallet prompt, a signature can be in flight. A crown
+// change or cancellation must not invalidate the room under that prompt.
+pub(super) fn entries_started(r: &V) -> bool {
+    split(r) && (r["entryOffered"] == true || has_entry(r))
+}
+
+// Waiting for both RPC results matters even after the entry window closes.
+// Only a confirmed single deposit can be sent to the partial refund worker.
+pub(super) fn expire_entries(r: &mut V, now: u64) {
+    if !split(r) || r["phase"] != "sign" || now < number(&r["expires"]) {
+        return;
+    }
+    let states = [entry_state(&r["entries"][0]), entry_state(&r["entries"][1])];
+    if states.contains(&"pending") || states == ["paid", "paid"] {
+        return;
+    }
+    remove(r, "entryOffered");
+    if states.contains(&"paid") {
+        r["phase"] = "expired".into();
+        r["ended"] = r["expires"].clone();
+        r["expires"] = (now + 3 * DAY).into();
+    } else {
+        r["phase"] = "closed".into();
+        r["expires"] = (now + TURN).into();
+    }
+}
+
 // An unsigned offer has no money at risk. A persisted, fully signed deposit
 // can already be on chain while the referee waits for finality.
 fn funded_seat(r: &V, wallet: &V) -> Option<usize> {
     if r["mode"] != "sol" || !wallet.is_string() || array(&r["players"]).len() != 2 {
         return None;
+    }
+    let i = array(&r["players"])
+        .iter()
+        .position(|p| &p["wallet"] == wallet)?;
+    if split(r) {
+        return r["entries"][i]["sig"].is_string().then_some(i);
     }
     let pending = r["phase"] == "confirm"
         && r["funding"]["wire"].is_string()
@@ -22,9 +73,7 @@ fn funded_seat(r: &V, wallet: &V) -> Option<usize> {
     if !pending && !r["deposit"].is_string() {
         return None;
     }
-    array(&r["players"])
-        .iter()
-        .position(|p| &p["wallet"] == wallet)
+    Some(i)
 }
 
 pub(super) fn recoverable(book: &V, wallet: &V) -> bool {
@@ -138,6 +187,7 @@ pub(super) fn settle(book: &mut V, room: &mut V, uid: &V) {
                 if !r["bid"].is_null()
                     && &r["bid"] != uid
                     && matches!(string(&r["phase"]), "open" | "sign")
+                    && !entries_started(r)
                 {
                     r["phase"] = "closed".into();
                     remove(r, "funding");
@@ -167,6 +217,12 @@ pub(super) fn settle(book: &mut V, room: &mut V, uid: &V) {
 pub(super) fn due(r: &V, now: u64) -> bool {
     if r["phase"] == "play" {
         number(&r["refundAt"]) <= now || (!r["deadline"].is_null() && number(&r["deadline"]) <= now)
+    } else if has_entry(r) && r["paid"].is_null() && r["refunded"].is_null() {
+        r["phase"] == "sign"
+            && number(&r["expires"]) <= now
+            && !array(&r["entries"])
+                .iter()
+                .any(|e| entry_state(e) == "pending")
     } else {
         r["phase"] != "confirm"
             && (r["deposit"].is_null() || !r["paid"].is_null() || !r["refunded"].is_null())
@@ -217,6 +273,7 @@ pub(super) fn reconcile(book: &mut V, now: u64, uid: &V) -> u64 {
     book["at"] = now.into();
     if let Some(rooms) = book["rooms"].as_object_mut() {
         rooms.retain(|_, r| {
+            expire_entries(r, now);
             if r["phase"] == "play" && now >= number(&r["refundAt"]) {
                 r["phase"] = "expired".into();
                 r["ended"] = r["refundAt"].clone();
@@ -226,7 +283,9 @@ pub(super) fn reconcile(book: &mut V, now: u64, uid: &V) -> u64 {
             if r["phase"] == "play"
                 || !r["funding"]["wire"].is_null()
                 || !r["payout"].is_null()
-                || (!r["deposit"].is_null() && r["paid"].is_null() && r["refunded"].is_null())
+                || ((!r["deposit"].is_null() || has_entry(r))
+                    && r["paid"].is_null()
+                    && r["refunded"].is_null())
             {
                 return true;
             }
@@ -244,12 +303,17 @@ pub(super) fn reconcile(book: &mut V, now: u64, uid: &V) -> u64 {
     now
 }
 
-// Only the original two signing sessions may see each other's progress.
-pub(super) fn signing_status(out: &mut V, r: &V, original: Option<usize>) {
-    let Some(i @ 0..=1) = original else {
+// Never send any entry wire, signature or saveable wallet authorization.
+pub(super) fn signing_status(out: &mut V, r: &V, owner: Option<usize>) {
+    let Some(i @ 0..=1) = owner else {
         return;
     };
-    if r["phase"] == "sign" {
+    if split(r) {
+        let states = [entry_state(&r["entries"][0]), entry_state(&r["entries"][1])];
+        out["signed"] = (states[i] != "unpaid").into();
+        out["otherSigned"] = (states[1 - i] != "unpaid").into();
+        out["entryStates"] = json!(states);
+    } else if r["phase"] == "sign" {
         let funding = &r["funding"];
         out["signed"] = (!funding["sigs"][i].is_null()).into();
         out["otherSigned"] = (!funding["sigs"][1 - i].is_null()).into();
@@ -304,6 +368,9 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
         if r["linkOnly"] == true {
             v["linkOnly"] = true.into();
         }
+        if split(r) {
+            v["splitProgram"] = r["splitProgram"].clone();
+        }
         v
     };
     let mine_row = |r: &V| {
@@ -311,16 +378,16 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
         let index = settlement_seat(book, r, id);
         let original = seat(r, id);
         row["seat"] = json!(index);
-        signing_status(&mut row, r, original);
+        signing_status(&mut row, r, if split(r) { index } else { original });
         if index != original {
             row["recovered"] = true.into();
         }
         if matches!(string(&r["phase"]), "final" | "expired")
-            && r["deposit"].is_string()
+            && (r["deposit"].is_string() || (split(r) && row["signed"] == true))
             && r["paid"].is_null()
             && r["refunded"].is_null()
         {
-            if !r["payout"].is_null() {
+            if split(r) || !r["payout"].is_null() {
                 row["settlement"] = "pending".into();
             } else if r["refundAt"].as_u64().is_some_and(|t| now >= t) {
                 row["settlement"] = "refund".into();

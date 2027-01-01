@@ -8,8 +8,8 @@ const tag=value=>createHash('sha256').update(value).digest('hex');
 
 // All paths are validated before touching storage. Free matches use their
 // original keys and share the exact Rust inning engine used by ranked play.
-function handler(store,rpc=mainnet,clock=Date.now,key,house,program){
-  const ranked=league(store,escrow(rpc,key,house,program),clock);
+function handler(store,rpc=mainnet,clock=Date.now,key,house,program,splitProgram){
+  const ranked=league(store,escrow(rpc,key,house,program,splitProgram),clock);
   return async function run(body,id){
     const {action,room:code,mode}=body;
     const now=clock();
