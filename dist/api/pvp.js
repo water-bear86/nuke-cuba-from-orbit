@@ -42,7 +42,11 @@ module.exports=async function pvp(req,res){
     const id=tag(token);
     if(body.action==='trophy')return res.status(200).json(await proofs.claim(body,id,Date.now()));
     if(body.action==='trophyStatus')return res.status(200).json(await proofs.refresh(body.digest));
-    res.status(200).json(await proofs.present(await run(body,id)));
+    const received=Date.now();
+    const response=await proofs.present(await run(body,id));
+    res.setHeader('X-Pvp-Received',String(received));
+    res.setHeader('X-Pvp-Sent',String(Date.now()));
+    res.status(200).json(response);
   }catch(e){
     // The request can contain wallet proofs or a signed wire. Only log
     // known operation names and fixed categories, never raw error text.

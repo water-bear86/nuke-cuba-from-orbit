@@ -44,7 +44,10 @@ async function rpc(method,params){
     if(e?.name==='SyntaxError')return null;
     throw e;
   });
-  if(!res.ok||json?.result==null){
+  // The finalized history legitimately returns a JSON null for a wire
+  // that never landed. Transport errors and absent fields remain errors.
+  if(res.ok&&method==='getTransaction'&&json?.result===null&&!json.error)return null;
+  if(!res.ok||json?.result==null||json.error){
     // RPC errors can contain the wire, account addresses and program logs.
     // Retain only a fixed category, never response text or the endpoint.
     const error=json?.error;
@@ -416,16 +419,20 @@ function escrow(request=rpc,key,house,program,splitProgram){
       await mainnet(request);
       const status=async()=>{
         stage='status';
-        return (await request('getSignatureStatuses',[[tx.sig],{searchTransactionHistory:true}])).value[0];
+        const statuses=(await request('getSignatureStatuses',[[tx.sig],{searchTransactionHistory:true}])).value;
+        check(Array.isArray(statuses)&&statuses.length===1&&statuses[0]!==undefined,'Missing signature status.',503);
+        return statuses[0];
       };
       const state=await status();
       if(state)return state.confirmationStatus==='finalized'?(state.err?'failed':'paid'):'pending';
       stage='height';
-      if(await height()>tx.hash.lastValidBlockHeight){
+      const current=await height();
+      check(Number.isSafeInteger(current)&&Number.isSafeInteger(tx.hash?.lastValidBlockHeight),'Missing block height.',503);
+      if(current>tx.hash.lastValidBlockHeight){
         if(await status())return 'pending';
         if(tx.blockhash&&tx.blockhash!==tx.hash.blockhash){
           const valid=await request('isBlockhashValid',[tx.blockhash,{commitment:'finalized'}]);
-          if(valid?.value===true)return 'pending';
+          if(valid?.value!==false)return 'pending';
         }
         if(room?.splitProgram){
           // A lagging signature index must not turn a funded seat into a
@@ -434,6 +441,10 @@ function escrow(request=rpc,key,house,program,splitProgram){
           await verifyRoom(room);
           const slot=await request('getSlot',[{commitment:'finalized'}]);
           const {mask}=await readSplit(request,room,{minContextSlot:slot});
+          // A finalized one-sided pot after blockhash expiry is conclusive
+          // for its empty seat. A history outage must not delay this refund.
+          if(entrySeat!==undefined&&mask!==0&&!(mask&(1<<entrySeat)))return 'failed';
+          stage='history';
           const receipt=await request('getTransaction',[tx.sig,{encoding:'base64',commitment:'finalized',maxSupportedTransactionVersion:0}]);
           if(receipt){
             check(receipt.transaction?.[0]===tx.wire&&receipt.meta&&Object.hasOwn(receipt.meta,'err'),'Unverified payment history.',503);

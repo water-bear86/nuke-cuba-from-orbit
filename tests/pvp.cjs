@@ -675,6 +675,12 @@ async function duel(a,b,winner,bid,stake){
  await submit('Jill',lone.id);
  await tick();
  assert.equal(rawBalance(lone.escrow),stake);
+ // The other wallet submitted a signed wire but preflight never let it land.
+ // Its absence in finalized history must not keep Jill's stake locked.
+ offline=true;
+ try{await submit('Finn',lone.id)}finally{offline=false}
+ assert.equal(book().rooms[lone.id].entries[0].finalized,undefined);
+ blockHeight+=200;
  now+=301000;vm.expireBlockhash();
  await tick();await tick();await tick();
  assert(book().rooms[lone.id].refunded);

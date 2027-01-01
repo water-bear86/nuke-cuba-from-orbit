@@ -80,7 +80,7 @@ function league(store,bank,clock){
         // a failed storage write proves that this transaction failed on chain.
         const operation=!room.payout?'funding':room.payout.op===3?'refund':'payout';
         const stage=result.status==='fulfilled'?'commit':
-          ['network','status','height','send'].includes(e?.stage)?e.stage:'rpc';
+          ['network','status','height','send','history'].includes(e?.stage)?e.stage:'rpc';
         const kind=['timeout','rate-limit','http','blockhash','preflight','signature','node-behind','rpc','invalid-response']
           .includes(e?.kind)?e.kind:'unavailable';
         console.error('Mainnet settlement pending',operation,stage,kind);

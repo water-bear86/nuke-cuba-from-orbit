@@ -179,6 +179,16 @@ async function incompleteHistory(){
 }
 
 (async()=>{
+  let response={result:null};
+  const fake=mock.method(globalThis,'fetch',async()=>Response.json(response));
+  try{
+    assert.equal(await rpc('getTransaction',['absent']),null);
+    await assert.rejects(rpc('getBlockHeight',[]),/unavailable/);
+    response={error:{code:-32005},result:null};
+    await assert.rejects(rpc('getTransaction',['error']),/unavailable/);
+    response={};
+    await assert.rejects(rpc('getTransaction',['missing']),/unavailable/);
+  }finally{fake.mock.restore()}
   await delayedSignatures();
   await incompleteHistory();
   await settlementProgress();
