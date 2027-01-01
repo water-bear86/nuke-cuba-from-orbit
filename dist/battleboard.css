@@ -114,35 +114,142 @@
 #boardAccount option:disabled{color:#a2a0bd}
 #accountHelp{display:block;color:#bbf8ff;font-size:.84em;line-height:1.35;overflow-wrap:anywhere;text-align:left}
 
-/* Keep the signing account visible before any entry or settlement action. */
+/* Keep the signing account visible and actionable at the top of the card. */
+.bbQuickEmpty{display:none}
+.bbQuickEmpty:has(#boardStatus:not(:empty)){display:grid}
 #pvpIdentity{
-  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.26em .8em;
-  margin:0 auto .76em;padding:.48em .75em;min-width:0;
-  border:2px solid #6e63a6;background:#100e40ed;color:#bbf8ff;
-  font-size:clamp(13px,1.02vw,16px);line-height:1.42;text-shadow:1px 2px #08042e;
+  display:grid;gap:.45em;margin:0 auto .72em;padding:.52em .72em;min-width:0;text-align:left;
+  border:2px solid #6e63a6;background:#100e40f2;color:#bbf8ff;
+  box-shadow:0 4px #060325,inset 0 -3px #231a5a;
+  font-size:clamp(13px,1.02vw,16px);line-height:1.35;text-shadow:1px 2px #08042e;
 }
 #pvpIdentity[data-state="signed-in"]{border-color:#61d9bd}
 #pvpIdentity[data-state="signed-in"] strong{color:#83ffe2}
 #pvpIdentity[data-state="mismatch"]{border-color:#ff8667}
 #pvpIdentity[data-state="mismatch"] strong{color:#ffb491}
-#pvpIdentity strong,#pvpIdentity span,#pvpIdentity small{overflow-wrap:anywhere}
-#pvpIdentity code,#pvpIdentity small{
-  font:600 14px/1.45 ui-monospace,monospace;user-select:text;-webkit-user-select:text;
-  text-transform:none;overflow-wrap:anywhere;min-width:0;letter-spacing:0;
+.idBar{display:flex;align-items:center;justify-content:space-between;gap:.65em;flex-wrap:wrap;min-width:0}
+.idMain{display:flex;align-items:center;gap:.55em;min-width:0;flex:1 1 13em}
+.idDot{width:.62em;height:.62em;flex:none;background:#7e75b5;box-shadow:0 0 0 2px #08042e}
+#pvpIdentity[data-state="signed-in"] .idDot{background:#77ffdf;box-shadow:0 0 .6em #4ffdc9b8}
+#pvpIdentity[data-state="mismatch"] .idDot{background:#ff8667;box-shadow:0 0 .6em #ff6947a6}
+.idMeta{display:grid;gap:.16em;min-width:0;flex:1}
+.idTitle{display:flex;align-items:center;flex-wrap:wrap;gap:.25em .55em;min-width:0}
+#pvpIdentity strong{color:#fff8dc;overflow-wrap:anywhere}
+.idProvider{display:inline-flex;align-items:center;gap:.35em;color:#cfc8ff;font-size:.86em;overflow-wrap:anywhere}
+.idWalletIcon{width:1.15em;height:1.15em;object-fit:contain;flex:none}
+.idSub{color:#a8e5f5;font-size:.84em;line-height:1.3}
+.idAddrRow{display:flex;align-items:center;gap:.45em;flex-wrap:wrap;min-width:0}
+#pvpIdentity code{
+  font:600 13px/1.35 ui-monospace,monospace;user-select:text;-webkit-user-select:text;
+  text-transform:none;overflow-wrap:anywhere;min-width:0;letter-spacing:0;color:#fffce9;
 }
-#pvpIdentity code{flex:1 0 72%;text-align:left;color:#fffce9}
-#pvpIdentity small{flex-basis:100%;color:#ffd497}
-#pvpIdentity button{padding:.45em .5em;min-height:36px;color:#9fffea;border:2px solid #807ac4;background:#221c55}
-#pvpIdentity:has(code) strong{margin-right:auto}
-#pvpIdentity:has(code) strong:not(:has(+span,+select)){flex-basis:100%;text-align:left}
-#hillCard #pvpProvider{max-width:100%;min-width:0;min-height:42px;padding:.3em .55em;font-size:16px;color:#bfffee}
-#pvpIdentity span{color:#c3baff}
+.idActions{display:flex;align-items:center;gap:.4em;flex:none}
+#pvpIdentity .idConnect{
+  min-height:40px;padding:.45em .85em;border:2px solid #cefff5;
+  background:linear-gradient(#aeffea 0 10%,#73fadd 10% 50%,#50dcce 50%);
+  color:#100940;text-shadow:none;font-size:.9em;
+  box-shadow:inset 0 -4px #219eab,0 3px #040328;
+}
+#pvpIdentity .idConnect:hover{filter:brightness(1.06)}
+#pvpIdentity .idBtn,#pvpIdentity .idCopy{
+  min-height:34px;padding:.3em .58em;color:#9fffea;border:2px solid #7972be;background:#221c55;
+  box-shadow:inset 0 -3px #140f3b,0 2px #050324;font-size:.82em;
+}
+#pvpIdentity .idCopy{min-height:28px;padding:.18em .48em;font-size:.78em;color:#dcd6ff;border-color:#5f589d;background:#1a1547}
+#pvpIdentity .idOut{color:#ffd2be;border-color:#8a638f;background:#2b1b4a}
+#pvpIdentity .idBtn:hover,#pvpIdentity .idCopy:hover{border-color:#ffe04a;color:#fffce9}
+#pvpIdentity :is(button,select):focus-visible{outline:3px solid #77ffdf;outline-offset:2px}
+#pvpIdentity .idAlert{
+  font:600 13px/1.4 ui-monospace,monospace;text-transform:none;overflow-wrap:anywhere;
+  color:#ffd497;padding-top:.35em;border-top:2px dashed #5d4b7d;
+}
+#hillCard #pvpProvider{max-width:100%;min-width:0;min-height:38px;padding:.24em .5em;font-size:15px;color:#bfffee}
+
+/* Arcade wallet sign-in sheet */
+#walletBackdrop{
+  position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:16px;
+  background:rgba(5,3,28,.82);animation:wsFade .14s ease-out;
+}
+@keyframes wsFade{from{opacity:0}to{opacity:1}}
+#walletSheet{
+  width:min(94vw,430px);max-height:min(88vh,680px);overflow-y:auto;text-align:left;
+  border:3px solid #fdbe47;background:#0b0838;color:#f5f2ff;
+  box-shadow:0 0 0 4px #130626,0 14px 36px rgba(3,1,20,.8),inset 0 -5px #38225c;
+  padding:18px 18px 20px;display:grid;gap:14px;
+  font:clamp(14px,1.5vw,16px)/1.35 Silk,monospace;text-shadow:1px 2px #070326;
+  animation:wsRise .18s cubic-bezier(.16,1,.3,1);
+}
+@keyframes wsRise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.wsHead{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:2px dashed #554587;padding-bottom:10px}
+.wsHead h3{margin:0;font:clamp(13px,3vw,17px)/1.35 Press,monospace;color:#ffe04a;letter-spacing:-.02em;text-transform:uppercase}
+.wsClose{
+  width:38px;height:38px;display:grid;place-items:center;padding:0;flex:none;
+  border:2px solid #7d74bf;background:#1d1752;color:#fffce9;font:700 22px/1 system-ui,sans-serif;
+  box-shadow:inset 0 -3px #100c36;
+}
+.wsClose:hover{border-color:#ffe04a;color:#ffe04a}
+.wsSub{margin:0;color:#bbf8ff;font-size:.9em;line-height:1.4}
+.wsField,.wsSection,.wsAccounts{display:grid;gap:7px}
+.wsLabelRow{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.wsLabelRow label,.wsLabel{color:#ffec74;font-size:.86em;letter-spacing:.05em;text-transform:uppercase}
+.wsHint{color:#b5b0e8;font-size:.76em}
+#wsHandle{
+  width:100%;box-sizing:border-box;min-height:46px;padding:10px 12px;
+  font:600 16px/1.25 Silk,monospace;color:#fffce9;background:#070529;
+  border:2px solid #8a82cf;text-transform:none;caret-color:#77ffdf;
+}
+#wsHandle:focus{outline:none;border-color:#77ffdf;box-shadow:0 0 0 2px #77ffdf44}
+#wsHandle::selection{background:#77ffdf;color:#0b0838}
+#wsHandle[aria-invalid="true"]{border-color:#ff755c}
+.wsWallets,.wsAccountList,.wsLinks{display:grid;gap:8px}
+.wsWalletBtn,.wsAccountBtn,.wsDeepLink,.wsFreeBtn{
+  display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;min-height:52px;
+  padding:10px 12px;text-align:left;text-decoration:none;
+  border:2px solid #7b73c4;background:#1b154f;color:#fffce9;
+  box-shadow:inset 0 -4px #100b35,0 3px #050221;
+}
+.wsWalletBtn:hover:not(:disabled),.wsAccountBtn:hover:not(:disabled),.wsDeepLink:hover{
+  border-color:#77ffdf;background:#251d68;transform:translateY(-1px);
+}
+.wsWalletBtn:focus-visible,.wsAccountBtn:focus-visible,.wsDeepLink:focus-visible,.wsFreeBtn:focus-visible,.wsClose:focus-visible{
+  outline:3px solid #77ffdf;outline-offset:2px;
+}
+.wsWalletBtn:disabled,.wsAccountBtn:disabled{opacity:.58;cursor:not-allowed;transform:none}
+.wsIcon{width:28px;height:28px;flex:none;object-fit:contain;shape-rendering:crispEdges}
+.wsWalletMeta{display:grid;gap:2px;min-width:0;flex:1}
+.wsWalletMeta b{color:#fffce9;font-size:1em;overflow-wrap:anywhere}
+.wsWalletMeta small{color:#a8e5f5;font:600 12px/1.25 ui-monospace,monospace;text-transform:none}
+.wsChip{
+  flex:none;padding:4px 8px;font-size:.78em;letter-spacing:.03em;
+  border:2px solid #6b63b0;background:#120e3d;color:#dcd6ff;
+}
+.wsChip.ready{border-color:#5fe3c6;background:#123845;color:#83ffe2}
+.wsChip.warn{border-color:#ff946b;background:#3c1934;color:#ffd0b0}
+.wsAccountBtn{min-height:44px;justify-content:space-between}
+.wsAccountBtn code{font:600 13px/1.2 ui-monospace,monospace;text-transform:none;color:#fffce9}
+.wsAccountBtn span{font-size:.82em;color:#83ffe2}
+.wsAccountBtn:disabled span{color:#ffb99a}
+.wsEmpty{padding:12px;border:2px dashed #5d5194;background:#120e40;color:#d6e9ff;font-size:.9em;line-height:1.45}
+.wsDeepLink{justify-content:center;border-color:#76edde;color:#83ffe2;background:#172559;min-height:46px}
+.wsFreeBtn{
+  justify-content:center;min-height:44px;border-color:#8a80c9;background:#161242;color:#ffe675;font-size:.88em;
+}
+.wsFreeBtn:hover{border-color:#ffe04a;background:#221b5c}
+.wsStatus{font-size:.88em;line-height:1.4;min-height:0;text-align:center;color:#bbf8ff;overflow-wrap:anywhere}
+.wsStatus:empty{display:none}
+.wsStatus[data-kind="progress"]{color:#83ffe2;padding:8px 10px;border:2px solid #48b9a3;background:#0e2c3e}
+.wsStatus[data-kind="error"]{color:#ffd2b5;padding:8px 10px;border:2px solid #e06a5a;background:#361331}
+
 #hillCard .bbSettlements h3{color:#83ffe2}
 #hillCard .bbSettlements .bbMove button{background:#76ffdc;color:#100940;text-shadow:none;box-shadow:inset 0 -4px #319cac,0 3px #040328}
 #hillCard .throne .note{text-wrap:balance}
 #hillCard .battleboard .bbEmpty{padding:0 .6em;text-align:center}
 @media(max-width:520px){
-  #pvpIdentity{font-size:12px;padding:.4em .6em;gap:.3em .44em}
-  #pvpIdentity code,#pvpIdentity small{font-size:13px}
+  #pvpIdentity{font-size:12px;padding:.46em .58em}
+  #pvpIdentity code,#pvpIdentity .idAlert{font-size:12.5px}
+  #pvpIdentity .idConnect{width:100%;margin-top:.15em}
+  #pvpIdentity[data-state="signed-out"] .idActions{width:100%}
   #hillCard .throne .note{font-size:clamp(11px,3.15vw,14px)}
+  #walletBackdrop{align-items:end;padding:0}
+  #walletSheet{width:100%;max-height:90vh;border-inline:0;border-bottom:0;box-shadow:0 -8px 28px rgba(3,1,20,.8),inset 0 -5px #38225c;padding:16px 14px max(18px,env(safe-area-inset-bottom))}
 }

@@ -79,14 +79,22 @@ async function queue(scenario){
   const run=lobby.run.bind(lobby);
   let pending;
   lobby.run=fn=>pending=run(fn);
-  const get=selector=>{const el=card.querySelector(selector);assert(el,selector+' missing: '+card.textContent);return el};
+  const get=selector=>{const el=w.document.querySelector(selector);assert(el,selector+' missing: '+card.textContent);return el};
   const choose=(selector,value)=>{
     const field=get(selector);field.value=value;assert.equal(field.value,value);
     field.dispatchEvent(new w.Event('change',{bubbles:true}));
   };
+  const flush=async(n=8)=>{for(let i=0;i<n;i++)await new Promise(resolve=>setImmediate(resolve))};
   const click=async selector=>{
     const el=get(selector);assert(!el.disabled,selector+' disabled: '+card.textContent);
-    el.click();await pending;
+    el.click();await pending;await flush(3);
+  };
+  const signInWith=async(handle,walletName)=>{
+    if(!w.document.querySelector('#walletSheet'))await click('#quickConnect');
+    const input=get('#wsHandle');
+    if(handle){input.value=handle;input.dispatchEvent(new w.Event('input',{bubbles:true}))}
+    const btn=walletName?get('#walletSheet .wsWalletBtn[data-wallet="'+walletName+'"]'):get('#walletSheet .wsWalletBtn');
+    btn.click();await flush(12);await pending;
   };
   const clickAction=async label=>{
     const button=[...card.querySelectorAll('#actions button')].find(b=>b.textContent===label);
@@ -107,22 +115,25 @@ async function queue(scenario){
     assert.equal(get('.pickGrid [aria-pressed="true"]').dataset.stake,'10000000','Default to the minimum funded entry');
     if(scenario==='absent'){
       await click('#quickConnect');
-      assert.match(get('#boardStatus').textContent,/wallet/i);
+      assert.match(get('#walletSheet').textContent,/wallet/i);
+      assert(w.document.querySelector('#walletSheet .wsDeepLink[href*="phantom.app"]'));
+      assert(w.document.querySelector('#walletSheet .wsDeepLink[href*="solflare.com"]'));
       assert.deepEqual(calls,['lobby']);return;
     }
     assert.equal(lobby.info.feeWallet,FEE_ADDRESS);
     if(scenario==='identity'){
-      get('.nameSlot input').value='Slugger_42';
       await click('[data-stake="1000000000"]');
-      await click('#quickPost');
+      get('#quickPost').click();
+      await signInWith('Slugger_42');
+      await pending;
       assert.match(get('#boardStatus').textContent,/Insufficient SOL/);
       assert.equal(get('#pvpIdentity strong').textContent,'Signed in · @Slugger_42');
-      assert.equal(get('#pvpIdentity code').textContent,player.address);
-      assert.equal(get('#pvpIdentity span').textContent,wallet.name);
+      assert.equal(get('#pvpIdentity code').dataset.address,player.address);
+      assert.equal(get('#pvpIdentity .idProvider').textContent,wallet.name);
       assert(get('#quickDisconnect'));assert(!card.querySelector('#quickConnect'));
       let copied;
       w.navigator.clipboard={writeText:async address=>{copied=address}};
-      await click('#pvpIdentity button');
+      await click('#pvpIdentity .idCopy');
       assert.equal(copied,player.address);
       assert.match(get('#boardStatus').textContent,/Insufficient SOL/);
       const switchAccount=next=>{
@@ -176,20 +187,18 @@ async function queue(scenario){
       return;
     }
     if(scenario==='hill'){
-      assert(!get('#boardWallet').hidden);
-      assert(get('#boardAccount option').disabled,'Fee account cannot sign');
-      choose('#boardWallet','1');
-      assert.equal(get('#boardAccount').value,player.address,'Auto-select the first eligible player');
-      assert.equal(get('#pvpIdentity span').textContent,'Player wallet');
-      assert.equal(get('#pvpIdentity code').textContent,player.address);
       await click('#quickConnect');
+      assert.equal(w.document.querySelectorAll('#walletSheet .wsWalletBtn').length,2);
+      await signInWith('Slugger_1','Player wallet');
       assert.equal(lobby.read('provider'),'Player wallet');
-      assert.equal(get('#pvpProvider').value,'1');
       const [first,second]=lobby.wallets();
       const original=second.accounts;
       second.accounts=[];
-      // Simulate returning with an existing session and no connected wallets.
-      lobby.preferredWallet=null;accounts=[];lobby.board();
+      // Simulate returning with an existing session and no connected wallets on a room screen.
+      lobby.preferredWallet=null;accounts=[];
+      const roomView={id:'a'.repeat(24),mode:'sol',seat:0,phase:'open',players:[{name:'Slugger_1',wallet:player.address}],
+        terms:w.Orbital.call('rules.terms',10_000_000)};
+      lobby.room(roomView);
       assert.equal(get('#pvpProvider').value,'1','Remember the successful provider across reloads');
       assert.match(get('#pvpIdentity small').textContent,/Reconnect/);
       accounts=[player];lobby.renderIdentity();
@@ -207,6 +216,7 @@ async function queue(scenario){
       assert.equal(lobby.identityAccount(player.address).provider,second);
       assert.deepEqual(signed,[player.address]);assert.deepEqual(calls,['lobby','presence']);
       assert.equal(approvals,0,'Provider selection must never prompt for payment');
+      lobby.board();
       await click('[data-stake="custom"]');
       const stake=get('.customSize input');
       stake.value='0.1234';stake.dispatchEvent(new w.Event('input',{bubbles:true}));
@@ -249,20 +259,25 @@ async function queue(scenario){
       assert.equal(board.open[0].queued,false,'Existing unqueued duels stay public without linkOnly');
       return;
     }
+    await click('#quickConnect');
     if(scenario==='multi'){
-      assert(!get('#boardAccount').hidden,'Expose the wallet account picker');
-      choose('#boardAccount',player.address);
+      const acctBtns=[...w.document.querySelectorAll('#walletSheet .wsAccountBtn')];
+      assert.equal(acctBtns.length,2,'Expose the wallet account picker');
+      assert(acctBtns[0].disabled,'Fee wallet must be disabled');
+      assert(!acctBtns[1].disabled,'Player account must be selectable');
+      const input=get('#wsHandle');input.value='Slugger_42';input.dispatchEvent(new w.Event('input',{bubbles:true}));
+      acctBtns[1].click();await flush(12);await pending;
     }else{
-      if(!get('#quickConnect').disabled)await click('#quickConnect');
+      get('#walletSheet .wsWalletBtn').click();
+      await flush(6);
       assert.deepEqual(signed,[]);assert.deepEqual(calls,['lobby']);
-      assert.match(card.textContent,/fee|house|treasury/i);
+      assert.match(get('#walletSheet').textContent,/fee|house|treasury/i);
       assert(listeners.size,'Subscribe to account changes');
       accounts=[player];
       for(const fn of [...listeners])fn({accounts});
-      await new Promise(resolve=>setImmediate(resolve));
+      await flush(4);
+      await signInWith('Slugger_42');
     }
-    get('.nameSlot input').value='Slugger_42';
-    await click('#quickConnect');
     assert.equal(lobby.info.session?.wallet,player.address,card.textContent);
     let handle='Slugger_42';
     assert.equal(lobby.info.session.name,handle);
@@ -274,7 +289,7 @@ async function queue(scenario){
       await clickAction('Save name');
       assert.match(get('#hint').textContent,/letters/);
       await clickAction('Cancel');
-      assert.equal(get('.bbIdentity b').textContent,handle);
+      assert.equal(get('#pvpIdentity strong').textContent,'Signed in · @'+handle);
       await click('#editPlayerName');
       await clickAction('Save name');
       assert.deepEqual(signed,logins,'Unchanged names need no signature');
@@ -290,8 +305,8 @@ async function queue(scenario){
       handle='Bat_99';
       assert.equal(lobby.info.session.name,handle,card.textContent);
       assert.equal(lobby.read('name'),handle);
-      assert.equal(get('.bbIdentity b').textContent,handle);
-      lobby.configure({mode:'sol',players:[{name:'Rival'}],terms:w.Orbital.call('rules.terms',10_000_000)});
+      assert.equal(get('#pvpIdentity strong').textContent,'Signed in · @'+handle);
+      lobby.configure({mode:'sol',seat:-1,players:[{name:'Rival'}],terms:w.Orbital.call('rules.terms',10_000_000)});
       await click('#editPlayerName');
       assert.equal(get('.nameSlot input').value,handle);
       await clickAction('Cancel');

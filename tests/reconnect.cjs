@@ -48,10 +48,12 @@ const lobby=new w.Lobby(()=>{},()=>{}),hint=()=>lobby.card.querySelector('#hint'
     response=()=>Response.json(board);
     await runTimer();
     assert.equal(hint(),'');assert.equal(lobby.version,version,'Clear even without repainting');
-    const field=lobby.card.querySelector('.nameSlot input');
+    lobby.openSignIn();
+    const field=w.document.querySelector('#wsHandle');
     field.focus();field.value='KeepMe';
     response=busy;
     await runTimer();assert.equal(hint(),'');assert.equal(field.value,'KeepMe');
+    lobby.closeSignIn();
     lobby.room(room);
     await runTimer();assert.match(hint(),/Updating/);
     response=()=>Response.json(room);

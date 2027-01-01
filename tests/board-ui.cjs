@@ -67,12 +67,16 @@ const click=async sel=>{
   assert.equal(requests[0].action,'lobby');
   assert.equal(signIns,0);
   await click('#quickConnect');
+  const walletBtn=w.document.querySelector('#walletSheet .wsWalletBtn');
+  assert(walletBtn,'Expected wallet button inside sign-in sheet');
+  walletBtn.click();await tick();
   const presence=requests.find(r=>r.action==='presence');
   assert(presence,el.textContent);assert.equal(presence.login.wallet,'alice');
   assert.equal(presence.method,'POST');assert.equal(presence.network,'solana:mainnet');
   assert.equal(signIns,1);assert.equal(approvals,0);
-  assert.equal(el.querySelector('.bbIdentity b')?.textContent,'ALICE');
-  assert(el.querySelector('.bbQuick #quickDisconnect'));
+  assert.equal(el.querySelector('#pvpIdentity strong')?.textContent,'Signed in · @ALICE');
+  assert(el.querySelector('#pvpIdentity #quickDisconnect'));
+  assert(el.querySelector('#pvpIdentity #editPlayerName'));
   assert.match(el.querySelector('.bbQuick #quickPost').textContent,/Find match/i);
   assert.match(el.querySelector('.bbQuick #createLink').textContent,/Create link/i);
   const connected=connections;
