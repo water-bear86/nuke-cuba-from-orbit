@@ -43,7 +43,11 @@ module.exports=async function pvp(req,res){
     if(body.action==='trophy')return res.status(200).json(await proofs.claim(body,id,Date.now()));
     if(body.action==='trophyStatus')return res.status(200).json(await proofs.refresh(body.digest));
     const received=Date.now();
-    const response=await proofs.present(await run(body,id));
+    const game=await run(body,id);
+    // The final swing is already durable. Render the hit immediately and
+    // publish its proof on the scorecard poll or scheduled settlement.
+    const defer=body.action==='swing'&&game.splitProgram&&game.turnProof?.version===3;
+    const response=defer?game:await proofs.present(game);
     res.setHeader('X-Pvp-Received',String(received));
     res.setHeader('X-Pvp-Sent',String(Date.now()));
     res.status(200).json(response);

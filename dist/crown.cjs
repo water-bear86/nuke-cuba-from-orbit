@@ -128,13 +128,15 @@ function league(store,bank,clock){
         await Promise.all([room.splitProgram?bank.splitReady():bank.ready(),bank.checkFunds(host,room.stake,true)]);
         break;
       }
-      case 'join':
+      case 'join':{
         checkPlayerWallet(room.players[1].wallet,bank);
-        if(!await both(room,1,plan.queued))return false;
+        const [eligible]=await Promise.all([both(room,1,plan.queued),
+          room.splitProgram?bank.prepare(room,now):null]);
+        if(!eligible)return false;
         turns.bind(room,body,1);
-        await bank.prepare(room,now);
-        if(!room.splitProgram)await refresh();
+        if(!room.splitProgram){await bank.prepare(room,now);await refresh()}
         break;
+      }
       case 'prepareEntry':
         plan.payment=await bank.prepareEntry(room,seat);
         break;
@@ -175,12 +177,12 @@ function league(store,bank,clock){
     const received=clock(),{action}=body;
     call('league.validate',{body,enabled:!!bank});
     let available=!!bank;
-    if(action==='board'&&bank){try{await bank.lobbyReady()}catch{available=false}}
     const lobby=book=>({...hillView(book,id),enabled:available,turnProof:3,feeWallet:bank?.house,
       ...(bank?.splitProgram?{splitProgram:bank.splitProgram}:{})});
     const uid=token(12);
     if(action==='board'||action==='tick'){
-      const snapshot=await store.read(BOOK);
+      const [snapshot]=await Promise.all([store.read(BOOK),
+        action==='board'&&bank?Promise.resolve().then(()=>bank.lobbyReady()).catch(()=>{available=false}):null]);
       let book=call('league.read',{book:snapshot,bank:config,now:clock()});
       if(!book){
         const refresh=current=>call('league.apply',{book:current,bank:config,now:clock(),reignId:uid}).book;
@@ -194,7 +196,9 @@ function league(store,bank,clock){
       return lobby(book);
     }
     let result;
-    let book=await store.update(BOOK,async current=>{
+    const play=action==='pitch'||action==='swing';
+    const submit=play&&store.play?store.play:fn=>store.update(BOOK,fn);
+    let book=await submit(async current=>{
       const now=Math.max(clock(),current?.at||0);
       const verified=action==='presence'||body.login!==undefined?prove(body.login,id,now):undefined;
       const prior=current?.rooms?.[body.room];
@@ -218,7 +222,10 @@ function league(store,bank,clock){
     if(!key)return lobby(book);
     const pending=book.rooms[key];
     let settlementStatus;
-    if(needsWork(pending))({book,settlementStatus}=await drain(book,key));
+    // A final swing must reach the field before waiting on another RPC.
+    // Only the subsequent room poll and the scheduler service payouts.
+    if(!play&&needsWork(pending)&&(!pending.splitProgram||[0,1].includes(result.seat)))
+      ({book,settlementStatus}=await drain(book,key));
     const out=call('league.view',{book,room:key,id,body});
     const saved=book.rooms[key];
     // Per-request progress only. No extra board writes or public diagnostics.

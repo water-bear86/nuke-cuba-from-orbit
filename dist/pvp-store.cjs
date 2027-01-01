@@ -67,6 +67,45 @@ function storage(production,api=blob,pause=wait){
       busy(key,'version conflict');
     }finally{release?.()}
   }
-  return {create:(key,data)=>write(key,data),async read(key){return (await load(key)).data},update};
+  // Pitch and swing reducers are local, deterministic on the supplied
+  // snapshot and never broadcast. Neighbouring turns can therefore share
+  // one versioned write. No wallet, join, settlement or unrelated storage
+  // request waits behind this queue. Each caller gets its own transition.
+  let turns=[],writing=false;
+  async function flushTurns(){
+    if(writing)return;
+    writing=true;
+    try{
+      while(turns.length){
+        const batch=turns.splice(0,32);
+        let outcomes;
+        try{
+          await update(BOOK,async current=>{
+            // A conflicting writer invalidates every provisional result.
+            outcomes=[];
+            for(const item of batch){
+              try{
+                current=await item.apply(current);
+                outcomes.push({value:current});
+              }catch(error){outcomes.push({error})}
+            }
+            return current;
+          });
+          batch.forEach((item,i)=>{
+            const result=outcomes[i];
+            if('error' in result)item.reject(result.error);
+            else item.resolve(result.value);
+          });
+        }catch(error){for(const item of batch)item.reject(error)}
+      }
+    }finally{writing=false}
+  }
+  function play(apply){
+    return new Promise((resolve,reject)=>{
+      turns.push({apply,resolve,reject});
+      if(!writing&&turns.length===1)setTimeout(flushTurns,4);
+    });
+  }
+  return {create:(key,data)=>write(key,data),async read(key){return (await load(key)).data},update,play};
 }
 module.exports={storage};

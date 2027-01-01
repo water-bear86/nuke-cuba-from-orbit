@@ -55,12 +55,17 @@ const lobby=new w.Lobby(()=>{},()=>{}),hint=()=>lobby.card.querySelector('#hint'
     await runTimer();assert.equal(hint(),'');assert.equal(field.value,'KeepMe');
     lobby.closeSignIn();
     lobby.room(room);
+    assert.equal(jobs.values().next().value.delay,1500,'Quick match checks while queued');
     await runTimer();assert.match(hint(),/Updating/);
     response=()=>Response.json(room);
     await runTimer();assert.equal(hint(),'');
     let release;
     response=()=>new Promise(resolve=>{release=resolve});
     const pending=runTimer();assert.equal(jobs.size,0);
+    const reads=calls.length;
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    w.dispatchEvent(new w.Event('online'));
+    assert.equal(calls.length,reads,'Waking up must not overlap a pending read');
     await lobby.run(async()=>{throw Error('Approval declined.')});
     release(Response.json({...room,phase:'sign',entry:'AQID'}));
     await pending;
@@ -77,6 +82,86 @@ const lobby=new w.Lobby(()=>{},()=>{}),hint=()=>lobby.card.querySelector('#hint'
     const count=calls.length;
     runTimer();await tick();
     assert.equal(count,calls.length,'Leaving during a delayed read cancels that read');
+    w.dispatchEvent(new w.Event('online'));await tick();
+    assert.equal(calls.length,count,'No background read after leaving');
+    const session={wallet:'alice',name:'Alice'};
+    const intent={id:room.id,wallet:'alice',stake:room.terms.entry,approved:true};
+    const waiting={...room,phase:'sign',splitProgram:'split',round:0,refundAt:Date.now()+86400000,
+      players:[...room.players,{name:'Bob',wallet:'bob'}],entryStates:['pending','paid'],signed:true};
+    const playing={...waiting,phase:'play',entryStates:['paid','paid'],turn:{index:0}};
+    const host={...board,session,me:{id:'a'.repeat(24),until:Date.now()+90000},splitProgram:'split',
+      own:[{...playing,names:['Alice','Bob']}]};
+    lobby.info=host;
+    const games=[];
+    lobby.play=round=>{games.push(round);lobby.hide()};
+    response=()=>Response.json(playing);
+    lobby.room(waiting,intent);
+    assert.equal(jobs.values().next().value.delay,2000,'Confirmation polling is rate limited');
+    // The HTTP response started on a visible tab. A mobile wallet covers it
+    // just before the server returns "play". No new snapshot follows.
+    const hiddenPoll=runTimer();
+    Object.defineProperty(w.document,'hidden',{configurable:true,value:true});
+    await hiddenPoll;
+    assert.equal(games.length,0);
+    delete w.document.hidden;
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    w.dispatchEvent(new w.Event('online'));
+    await tick();
+    assert.equal(games.length,1,'Visible again must start immediately on identical status');
+    assert.equal(games[0].turn.index,0);
+    assert.equal(jobs.size,0);
+    assert.equal(lobby.waitingRoom(),null);
+    const attempts=calls.length;
+    // The browser was reloaded after sending the signed entry. A read-only
+    // status lookup must suffice, even with no wallet provider reconnected.
+    lobby.waitingRoom(room.id);
+    response=()=>Response.json(calls.at(-1)==='lobby'?host:playing);
+    lobby.open();await tick();
+    assert.equal(games.length,2,'Recover after wallet reload');
+    assert.deepEqual(calls.slice(attempts),['lobby','status']);
+    // Explicitly returning to the board leaves the user there. Tapping a
+    // funded game then resumes at the existing pitch without a second tap.
+    lobby.room(waiting,intent);
+    Array.from(lobby.card.querySelectorAll('#actions button')).find(b=>b.textContent==='Back to hill').click();
+    await tick();
+    assert.equal(games.length,2);assert.equal(lobby.waitingRoom(),null);
+    const row=lobby.card.querySelector('.bbMine button[data-room]');
+    assert(row,lobby.card.textContent);
+    response=()=>Response.json({...playing,turn:{index:3}});
+    const beforeResume=calls.length;
+    row.click();await tick();
+    assert.deepEqual(calls.slice(beforeResume),['status']);
+    assert.equal(games.length,3);assert.equal(games[2].turn.index,3);
+    assert.equal(jobs.size,0);
+    for(const entry of [{...playing,recovered:true},{...playing,entryStates:['unpaid','paid']},
+      {...playing,entryStates:['paid','pending']},{...playing,seat:-1}]){
+      await lobby.next(entry,intent);
+      assert.equal(games.length,3,'No start for spectators, recovered browsers or incomplete payments');
+    }
+    assert.equal(calls.slice(attempts).filter(a=>['sign','preflight','presence'].includes(a)).length,0);
+    const free={id:room.id,mode:'free',seat:1,round:1,seed:91,players:playing.players};
+    Object.defineProperty(w.document,'hidden',{configurable:true,value:true});
+    await lobby.next(free);
+    delete w.document.hidden;
+    response=()=>Response.json(free);
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    await tick();
+    assert.equal(games.length,4,'A hidden free tiebreaker starts when the player returns');
+    assert.equal(games[3].seed,91);
+    lobby.ensureSession=async()=>session;
+    for(const action of ['create','join']){
+      lobby.info={...host,own:[]};
+      lobby.board();
+      const before=calls.length;
+      response=()=>{
+        if(calls.at(-1)==='lobby')return Response.json({...host,own:[{...waiting,names:['Alice','Bob']}]});
+        throw new TypeError('No response');
+      };
+      await lobby.start(action,'sol',action==='join'?waiting:null,lobby.version);
+      assert.deepEqual(calls.slice(before),[action,'lobby'],'Never resubmit after an ambiguous response');
+      assert(lobby.card.querySelector('.bbMine button[data-room]'));
+    }
+    console.log('PASS tab return, matched payment reload, one-tap resume, no duplicate reads or approval prompts');
     console.log('PASS transient PvP read recovery, stale polls, no duplicate signing, terminal conflicts and handle editing');
   }finally{lobby.hide();w.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

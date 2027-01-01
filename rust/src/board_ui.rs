@@ -154,7 +154,8 @@ impl Board {
         let amount = format!("{} SOL", rules::format(count(&r["terms"][amount_key])));
         let subtitle = if group == Group::Settlement {
             match settlement {
-                _ if split => "Settling automatically",
+                _ if split && phase == "expired" => "Refund pending",
+                _ if split => "Payout pending",
                 "refund" => "Refund ready",
                 "claim" => "Winnings ready",
                 _ => "Confirming",
@@ -162,7 +163,7 @@ impl Board {
             .into()
         } else if mine {
             match phase {
-                "sign" if split && own_state == "paid" => "Entry paid",
+                "sign" if split && own_state == "paid" => "Waiting for rival",
                 "sign" if split && own_state == "pending" => "Confirming",
                 "sign" if split && rival_state == "paid" => "Rival paid",
                 "sign" if split => "Matched",
@@ -172,7 +173,9 @@ impl Board {
                 "sign" if r["signed"] == false => "Matched",
                 "sign" => "Sign entry",
                 "confirm" => "Confirming",
-                "play" => "In play",
+                "play" if r["recovered"] == true => "Original browser only",
+                "play" if r["ready"] == true => "Waiting for rival",
+                "play" => "Ready to play",
                 _ => "Waiting",
             }
             .into()
@@ -192,6 +195,13 @@ impl Board {
                 if split { "Pay entry" } else { "Sign entry" },
                 &format!("{name} at {amount}"),
             )
+        } else if group == Group::Own
+            && split
+            && phase == "play"
+            && r["recovered"] != true
+            && r["ready"] != true
+        {
+            button("room", id, "Play", name)
         } else if mine {
             button("room", id, "View", name)
         } else if !self.enabled {
@@ -353,9 +363,9 @@ fn render(info: &Value) -> String {
     let mut html = String::new();
     board.controls(&mut html, &info["session"]);
     write!(html, r#"<section class="battleboard" aria-label="Battleboard"><div class="bbTop"><h3>Battleboard</h3><span class="bbOnline">{online}</span></div>"#).unwrap();
-    board.section(&mut html, Group::Settlement, &settlements);
     board.section(&mut html, Group::Own, &own);
     board.section(&mut html, Group::Incoming, &incoming);
+    board.section(&mut html, Group::Settlement, &settlements);
     board.section(&mut html, Group::Public, &open);
     board.section(&mut html, Group::Rivals, &rivals);
     if settlements.is_empty()

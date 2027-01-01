@@ -152,6 +152,36 @@ async function delayedSignatures(){
   assert.equal(state.rooms[first.id].paid,'finalized-0','A direct status check processes its own room');
 }
 
+async function overlappingPolls(){
+  const secret=generateKeyPairSync('ed25519').privateKey.export({format:'der',type:'pkcs8'}).toString('base64');
+  const history=[],sent=[];
+  let broken=false;
+  async function request(method,params){
+    if(method==='getGenesisHash')return GENESIS;
+    if(method==='getSignatureStatuses'){
+      history.push(params);
+      return {value:broken?[]:params[0].map(sig=>sig==='A'?{confirmationStatus:'finalized',err:null}:null)};
+    }
+    if(method==='getBlockHeight')return 9;
+    if(method==='sendTransaction'){sent.push(params[0]);return 'B'}
+    assert.fail(method);
+  }
+  const bank=escrow(request,secret,FEE_ADDRESS,'77BX7ZKtBoeBmecYFcJq1HmEdoQGA3J8AmsLqqVw7P6M');
+  const room={id:'duel',splitProgram:'split'};
+  const check=i=>bank.advance({sig:i?'B':'A',wire:'wire'+i,hash:{lastValidBlockHeight:100}},room,i);
+  assert.deepEqual(await Promise.all([check(0),check(1),check(1),check(0)]),['paid','pending','pending','paid']);
+  assert.deepEqual(history,[[['A','B'],{searchTransactionHistory:false}]]);
+  assert.deepEqual(sent,['wire1']);
+  broken=true;
+  const unavailable=await Promise.allSettled([check(0),check(1)]);
+  assert(unavailable.every(x=>x.status==='rejected'&&x.reason.stage==='status'));
+  assert.deepEqual(sent,['wire1']);
+  broken=false;
+  assert.equal(await check(0),'paid');
+  assert.equal(history.length,3);
+  console.log('PASS overlapping polls check both seats once, preserve positions and reject incomplete RPC replies');
+}
+
 async function incompleteHistory(){
   const {run,add,state,store,advance,calls}=fixture();
   const room=add(2);
@@ -190,6 +220,7 @@ async function incompleteHistory(){
     await assert.rejects(rpc('getTransaction',['missing']),/unavailable/);
   }finally{fake.mock.restore()}
   await delayedSignatures();
+  await overlappingPolls();
   await incompleteHistory();
   await settlementProgress();
   console.log('PASS private retry and confirmation status, safe diagnostics, cron rotation, accounting and refund despite incomplete evidence');

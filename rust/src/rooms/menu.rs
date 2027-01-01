@@ -133,9 +133,9 @@ fn hill(info: &V, stake: u64) -> String {
         .unwrap();
     }
     let description = if king["mine"] == true {
-        "You hold the crown. Keep winning or sit tight."
+        "You hold the crown."
     } else {
-        "Longest win streak takes the crown. One loss resets it."
+        "Longest win streak takes the crown."
     };
     write!(body, r#"</div><p class="hillNote">{description}</p>"#).unwrap();
     body
@@ -175,31 +175,28 @@ pub(super) fn configure(x: &V) -> V {
     } else {
         "HEAD TO HEAD".into()
     };
-    let mut body = String::from(r#"<div class="lineup">"#);
+    let mut body = String::from(r#"<div class="lineup matchSetup">"#);
     if joining {
-        write!(body, "Challenged by <b>{}</b>", text(&player["name"])).unwrap();
+        write!(body, "Against <b>{}</b>", text(&player["name"])).unwrap();
     } else {
-        body.push_str("Play first. Send the link to a friend.");
+        body.push_str("Play first, then share your link.");
     }
-    body.push_str("<p>Six pitches each. Most feet wins. Sudden death on equal scores.</p>");
+    body.push_str("<p>Six pitches each. Most feet wins.</p>");
     if sol {
-        body.push_str("<p><strong>SOLANA MAINNET</strong></p>");
-        body.push_str(&quote(&r["terms"], false));
-        if bid {
-            body.push_str("<p>Beat the king to break their streak. The longest active streak gets the crown.</p>");
-        }
+        body.push_str(&quote(&r["terms"], true));
+        body.push_str(r#"<p class="note">SOLANA MAINNET · 3% house fee</p>"#);
         if split(r) {
-            body.push_str(r#"<p class="note">Pay your entry once. Play starts when both payments confirm. The house takes 3% of the combined entries.</p>"#);
-            write!(body,r#"<details class="payoutRules"><summary>Payout rules</summary><p>{}</p></details>"#,split_payouts(&r["terms"])).unwrap();
+            body.push_str("<p>Play starts when both payments confirm.</p>");
+            body.push_str(&split_details(&r["terms"]));
         } else {
-            body.push_str(r#"<p class="note">We check both SOL balances before entry. Both players sign one escrow deposit. The server calls the winner. Claim within 24 hours of matchup or both stakes become refundable. Host pays the entry network fee. Winner pays the claim network fee.</p>"#);
+            body.push_str("<p>Both players sign one deposit. Claim within 24 hours.</p>");
             body.push_str(&details(&r["terms"]));
         }
         if !active {
             body.push_str(WALLET_PICKER);
         }
     } else {
-        body.push_str(r#"<p class="note">Free duel · No wallet · No ranked wins</p>"#);
+        body.push_str(r#"<p class="note">Free duel · No wallet needed</p>"#);
     }
     body.push_str(r#"</div><p class="nameSlot"></p>"#);
     let mut buttons = Vec::new();
@@ -223,31 +220,20 @@ pub(super) fn configure(x: &V) -> V {
 }
 
 pub(super) fn rules_page(stake: u64, separate: bool) -> String {
-    let payment = if separate {
-        "Each player makes a separate escrow payment. Funding closes five minutes after matching."
-    } else {
-        "Both players sign one escrow deposit."
-    };
     let settlement = if separate {
-        "Winnings and refunds go directly to the original wallets."
+        split_payouts(&rules::terms(stake))
     } else {
-        "Claim within 24 hours of matchup. After that, only refunds are available."
+        format!("Both players sign one deposit. Claim within 24 hours or both entries become refundable.<br>{}",payouts(&rules::terms(stake)))
     };
     format!(
-        r#"<div class="lineup">
-      <p>Same bat, same six pitches. Uncaught hits count in feet. Equal score? One pitch each until someone wins.</p>
-      <p>After the first player posts a score, the other has five minutes to reply or forfeits.</p>
-      <p><strong>Battleboard</strong><br>Connect your wallet to go online. Sign in once per 12-hour session, then pick a rival or use Find match to pair with another player at your entry. Create link keeps your match off the board. The first eligible player with the link can join. You can decline a direct challenge. Unanswered offers expire after five minutes.</p>
-      <p><strong>Ranked · Mainnet only</strong><br>Pick 0.01 to 5 SOL. Your opponent matches that entry. The challenger sets the price of a seat bid. The king can accept or pass. {payment}</p>
-      <p>The server times each swing and calls the winner. Lag can affect hits. {settlement}</p>
-      <p>The longest active winning streak holds the crown. A loss or forfeit resets your streak. Equal streaks go to whoever got there first.</p>
-      <p class="note">Every ranked win counts once at any stake. Sitting out and free games leave your streak intact.</p>
-      <p class="ruleEnd">{}</p>
-    </div>"#,
-        if separate {
-            split_payouts(&rules::terms(stake))
-        } else {
-            payouts(&rules::terms(stake))
-        }
+        r#"<div class="lineup matchRules">
+      <strong>Six pitches. Most feet wins.</strong>
+      <p>Same bat and pitches. Only uncaught hits score. Tied? One pitch each until someone wins.</p>
+      <p>Once your rival finishes, you have five minutes to finish or forfeit.</p>
+      <details><summary>Finding a rival</summary><p>Sign in for 12 hours. Choose 0.01 to 5 SOL. Find match pairs you at that entry. Create link keeps your duel off the board. The first eligible guest gets the spot. Offers expire in five minutes.</p></details>
+      <details><summary>Keeping the crown</summary><p>Longest active streak wins. Ties go to whoever got there first. A ranked loss or forfeit resets your streak. Free games and sitting out have no effect. The king can accept or decline the challenger’s price.</p></details>
+      <details><summary>Payments · Mainnet · 3% fee</summary><p class="ruleEnd">{settlement}</p></details>
+      <details><summary>Timing and results</summary><p>Stay in the same browser. It signs each swing. The server times the swings and decides the winner. Lag can affect scoring. The match record is public.</p></details>
+    </div>"#
     )
 }

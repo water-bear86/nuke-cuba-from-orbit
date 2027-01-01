@@ -29,7 +29,19 @@ class ChallengeLobby {
   }
   read(key){try{return localStorage.getItem('fudel.pvp.'+key)}catch{return null}}
   save(key,value){try{localStorage.setItem('fudel.pvp.'+key,value)}catch{}}
+  // This tab may return from a wallet via a page reload. Only remember the
+  // room ID, never a signature, payment approval or automatic signing intent.
+  waitingRoom(id){
+    try{
+      const key='fudel.pvp.waiting';
+      if(id===undefined)return sessionStorage.getItem(key);
+      if(id)sessionStorage.setItem(key,id);
+      else sessionStorage.removeItem(key);
+    }catch{}
+  }
   hide(){
+    this.waitingRoom(null);
+    this.stopFollowing?.();
     this.closeSignIn?.();
     this.stopWatching?.();
     this.stopIdentity?.();
@@ -42,15 +54,31 @@ class ChallengeLobby {
       this.token=this.read('token')||Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
       this.save('token',this.token);
     }
+    const body=JSON.stringify({action,...data,...(data.mode==='sol'?{network:'solana:mainnet'}:{})});
+    const live=action==='pitch'||action==='swing',sent=performance.now();
     const response=await fetch('/api/pvp',{method:'POST',headers:{'Content-Type':'application/json','X-Player':this.token},
-      body:JSON.stringify({action,...data,...(data.mode==='sol'?{network:'solana:mainnet'}:{})}),signal:AbortSignal.timeout(16000)});
+      body,signal:AbortSignal.timeout(live?4000:16000)});
+    const arrived=performance.now();
     const value=await response.json().catch(()=>({error:'PvP needs the online server.'}));
     if(!response.ok||value.error){
       const busy=response.status===409&&(value.code==='PVP_BUSY'||value.error==='Someone else just finished. Retry.');
       const message=busy?'The match is updating. Check the board before trying again.':value.error;
       throw Object.assign(Error(message||'Connection failed. Try again.'),{status:response.status,busy});
     }
-    if(value.time&&this.version===rev&&this.actionCount===actionCount)this.offset=value.time-Date.now();
+    if(this.version===rev&&this.actionCount===actionCount){
+      if(value.time)this.offset=value.time-Date.now();
+      const incoming=Number(response.headers?.get?.('X-Pvp-Received'));
+      const outgoing=Number(response.headers?.get?.('X-Pvp-Sent'));
+      // Exclude time spent processing the move and writing the match. A
+      // nearby low-latency request predicts when the next swing will arrive
+      // at the referee. This estimate only controls the animation.
+      const rtt=arrived-sent-(outgoing-incoming);
+      if(incoming>0&&outgoing>=incoming&&rtt>=-2&&rtt<4000){
+        const samples=(this.pitchClock||[]).filter(s=>arrived-s.at<20000).slice(-5);
+        samples.push({rtt,at:arrived,offset:incoming-sent});
+        this.pitchClock=samples;
+      }
+    }
     return value;
   }
   // Only the first view load lacks a poll to recover from storage contention.
@@ -243,6 +271,7 @@ class ChallengeLobby {
     };
   }
   show(title,body,buttons=[],room=null){
+    this.stopFollowing?.();
     this.closeSignIn?.();
     this.stopWatching?.();
     this.stopIdentity?.();
@@ -299,6 +328,12 @@ class ChallengeLobby {
       let info=await this.initialView(rev);
       if(rev!==this.version)return;
       const session=this.activeSession(info.session??null);
+      const waiting=this.waitingRoom();
+      const mine=waiting&&(!code||code===waiting)&&info.own?.find(r=>r.id===waiting);
+      if(mine&&this.canResume(mine,session,info)){
+        this.info=info;
+        return this.resumePaid(mine,rev);
+      }
       if(!code&&info.enabled&&session&&!session.recoveryOnly&&!info.me){
         try{info=await this.request('heartbeat',{mode:'sol'})}
         catch(e){if(!e.busy)throw e} // Keep the lobby visible until the next presence check.
@@ -317,10 +352,27 @@ class ChallengeLobby {
   }
   follow(end,refresh,period=7000){
     const rev=this.version,hint=this.card.querySelector('#hint');
-    let failures=0,notice='';
+    let failures=0,notice='',reading=false;
+    const wake=event=>{
+      if(event.type==='pageshow'&&!event.persisted)return;
+      if(document.hidden||reading||rev!==this.version||this.busy===rev)return;
+      clearTimeout(this.timer);
+      poll();
+    };
+    this.stopFollowing=()=>{
+      document.removeEventListener('visibilitychange',wake);
+      window.removeEventListener('pageshow',wake);
+      window.removeEventListener('online',wake);
+      clearTimeout(this.timer);
+      this.stopFollowing=null;
+    };
+    document.addEventListener('visibilitychange',wake);
+    window.addEventListener('pageshow',wake);
+    window.addEventListener('online',wake);
     const poll=async()=>{
-      if(rev!==this.version)return;
+      if(rev!==this.version||reading)return;
       if(!document.hidden&&this.busy!==rev){
+        reading=true;
         const count=this.actionCount;
         try{
           await refresh(rev,count);
@@ -332,6 +384,7 @@ class ChallengeLobby {
           if(count===this.actionCount){
             const terminal=!e.busy&&[400,401,403,404,409,410].includes(e.status);
             if(terminal){
+              this.stopFollowing?.();
               clearInterval(this.clock);
               hint.textContent=e.message;
               return;
@@ -342,7 +395,7 @@ class ChallengeLobby {
               hint.textContent=notice;
             }
           }
-        }
+        }finally{reading=false}
       }
       const delay=failures?Math.min(15000,period*2**Math.min(failures-1,3))+Math.random()*500:period;
       if(this.version===rev)this.timer=setTimeout(poll,delay);
@@ -413,6 +466,7 @@ class ChallengeLobby {
     return this.request('lobby');
   }
   board(){
+    this.waitingRoom(null);
     if(this.info.session&&!this.activeSession())this.info={...this.info,session:null,me:null};
     const info=this.info,last=this.read('last');
     const plan=Orbital.call('rooms.navigation',{info,last,stake:this.stake});
@@ -480,7 +534,27 @@ class ChallengeLobby {
         this.board();
         this.el.scrollTop=scroll;
       }
-    },4500);
+    },info.own?.some(r=>['open','sign','confirm'].includes(r.phase))?2000:4500);
+  }
+  canResume(row,session=this.activeSession(),info=this.info){
+    return !!(row?.splitProgram&&row.splitProgram===info?.splitProgram&&session?.wallet&&
+      !row.recovered&&[0,1].includes(row.seat)&&['sign','play'].includes(row.phase)&&
+      ['pending','paid'].includes(row.entryStates?.[row.seat]));
+  }
+  async resumePaid(row,rev){
+    const wallet=this.activeSession()?.wallet;
+    const data=await this.request('status',{room:row.id,mode:'sol'});
+    if(this.version!==rev)return;
+    // Only the server can establish the seat and payment. A stale board row
+    // cannot sign a transaction or start a different match.
+    if(data.id!==row.id||data.mode!=='sol'||data.splitProgram!==row.splitProgram||
+      data.seat!==row.seat||data.terms?.entry!==row.terms?.entry||data.recovered||
+      data.players?.[row.seat]?.wallet!==wallet||this.activeSession()?.wallet!==wallet){
+      this.waitingRoom(null);
+      throw Error('Match changed. Reopen the Battleboard.');
+    }
+    const intent=this.canResume(data)?{id:row.id,stake:row.terms.entry,wallet,approved:true,resume:true}:null;
+    return this.next(data,intent);
   }
   async fight(button,rev){
     const plan=Orbital.call('rooms.fight',{info:this.info,button:button.id,dataset:{...button.dataset}});
@@ -504,7 +578,11 @@ class ChallengeLobby {
           {id:current.id,stake:offer.terms.entry,wallet:session.wallet}:undefined;
         return this.room(current,intent);
       }
-      case 'open':return this.open(plan.id);
+      case 'open':{
+        const mine=this.info.own?.find(r=>r.id===plan.id);
+        if(this.canResume(mine))return this.resumePaid(mine,rev);
+        return this.open(plan.id);
+      }
       default:return this.start(plan.action,'sol',plan.room,rev,plan.target);
     }
   }
@@ -885,35 +963,46 @@ class ChallengeLobby {
       this.nameBox();
     }
   }
-  async calibrate(){
-    // Estimate server time at the next request's arrival. Never send client timing.
-    const start=performance.now(),sync=await this.request('sync');
-    const sample={rtt:performance.now()-start,offset:sync.time-start};
-    return sample;
+  pitchOffset(){
+    const now=performance.now();
+    const best=this.pitchClock?.filter(s=>now-s.at<20000).sort((a,b)=>a.rtt-b.rtt)[0];
+    return best?.offset??(Date.now()+(this.offset||0)-now);
+  }
+  async playRequest(action,body){
+    const rev=this.version;
+    try{return await this.request(action,body)}
+    catch(error){
+      // The game server keeps each issued pitch and deduplicates swings by
+      // pitch ID. Retry only this same payload, including its signature.
+      if(rev!==this.version||(!error.busy&&error.status&&error.status!==429&&error.status<500))throw error;
+      await new Promise(resolve=>setTimeout(resolve,120));
+      if(rev!==this.version)throw error;
+      return this.request(action,body);
+    }
   }
   async rankedPlay(round){
     if(round.mode!=='sol')return this.play(round);
     const rev=this.version;
-    // Load before clock sync, never on the time-critical swing request.
+    // Load once, never on the time-critical swing request.
     if(round.turnKeys){
       const seatKey=round.turnKeys[round.seat];
       if(!seatKey)throw Error('No signing key for this seat.');
       this.turnSigner=await TurnKey.open(round.players[round.seat]?.wallet,seatKey);
       if(this.version!==rev)return;
     }
-    const samples=await Promise.all([this.calibrate(),this.calibrate(),this.calibrate()]);
-    if(this.version!==rev)return;
-    const best=samples.sort((a,b)=>a.rtt-b.rtt)[0];
-    await this.play({...round,serverOffset:best.offset});
+    if(typeof document!=='undefined'&&document.hidden)throw Error('Return to this tab to start the game.');
+    await this.play({...round,serverOffset:this.pitchOffset()});
   }
   async sendSwing(round,pitch,move){
+    const rev=this.version;
     const body={mode:'sol',room:round.id,round:round.round,pitchId:pitch.id,index:pitch.ball.id,move};
     if(round.turnKeys){
       const signer=this.turnSigner;
       if(!signer||signer.publicKey!==round.turnKeys[round.seat])throw Error('Reconnect this match.');
       body.turnSignature=await signer.sign(body.room,body.round,body.index,body.pitchId,move);
     }
-    return this.request('swing',body);
+    if(this.version!==rev)return;
+    return this.playRequest('swing',body);
   }
   async connect(w,expected,{silentOnly=false}={}){
     const fn=w?.features?.['standard:connect']?.connect;
@@ -1026,6 +1115,20 @@ class ChallengeLobby {
     let data;
     try{data=await this.request(action,body)}
     catch(e){
+      if(sol&&rev===this.version&&(e.busy||!e.status||e.status>=500)){
+        // Creation or joining can commit before the response is lost.
+        // Reconcile once from the private board, without another mutation
+        // or opening a wallet from an ambiguous match result.
+        const view=await this.request('lobby').catch(()=>null);
+        if(rev!==this.version)return;
+        const own=view?.own?.find(row=>['open','sign','play','confirm'].includes(row.phase)&&
+          !row.recovered&&row.terms?.entry===stake&&(!room||row.id===room.id));
+        if(own&&view.session?.wallet===session.wallet){
+          this.info=view;
+          this.board();
+          return;
+        }
+      }
       if(sol&&rev===this.version&&e.status===401)this.info={...this.info,session:null,me:null};
       throw e;
     }
@@ -1139,6 +1242,7 @@ class ChallengeLobby {
         throw Error('Missing payment signature. Check your wallet.');
     }else if(reviewed)TurnKey.checkApproval(transaction,signedTransaction,room.seat);
     const signed=btoa(String.fromCharCode(...signedTransaction));
+    if(split)this.waitingRoom(room.id);
     let data;
     try{
       data=await this.request(claim?'claim':'sign',{room:room.id,mode:'sol',blockhash:split?offer.fundingId:room.fundingId,signed});
@@ -1177,11 +1281,18 @@ class ChallengeLobby {
     switch(route){
       case 'idle':return;
       case 'configure':return this.configure(data);
+      case 'extra':
       case 'begin':{
         const target=this.room(data);
-        return this.run(()=>this.rankedPlay({...data,target}));
+        return this.run(async rev=>{
+          try{await this.rankedPlay({...data,target:route==='begin'?target:undefined})}
+          catch(error){
+            if(this.version!==rev)return;
+            if(document.hidden)this.room(data,intent);
+            else throw error;
+          }
+        });
       }
-      case 'extra':return this.rankedPlay({...data,target:undefined});
       case 'room':this.room(data,intent);return;
       default:throw Error('Unknown room state.');
     }
@@ -1203,8 +1314,13 @@ class ChallengeLobby {
   }
   room(data,intent){
     const {id,mode}=data;
+    const hidden=document.hidden;
+    if(data.splitProgram){
+      if(['closed','expired','final'].includes(data.phase))this.waitingRoom(null);
+      else if(intent?.approved&&this.canResume(data))this.waitingRoom(id);
+    }
     const refundDate=data.refundAt?new Date(data.refundAt).toLocaleString():undefined;
-    const plan=Orbital.call('rooms.show',{data,intent,refundDate,hidden:document.hidden});
+    const plan=Orbital.call('rooms.show',{data,intent,refundDate,hidden});
     const target=plan.target??undefined;
     const invite=location.origin+'/?duel='+id;
     const actions={
@@ -1212,7 +1328,7 @@ class ChallengeLobby {
       approve:rev=>this.sign(data,rev),
       cancel:rev=>this.cancel(data,rev),
       free:()=>this.configure(),
-      board:()=>this.open(),
+      board:()=>{this.waitingRoom(null);this.open()},
       refresh:()=>this.open(id),
       play:()=>this.rankedPlay({...data,target}),
       copy:async()=>{
@@ -1228,7 +1344,7 @@ class ChallengeLobby {
       }
     };
     const notice=mode==='sol'&&data.phase==='sign'&&data.turnKeys?
-      '<p class="note">Stay in this browser. It automatically signs your moves with a local key. The server times each swing. The match record is public.</p>':'';
+      '<p class="note signingHint">Stay in this browser. Your signed plays are public.</p>':'';
     this.show(plan.title,plan.body+notice,plan.buttons.map(([action,label,style])=>[label,actions[action],style]),data);
     this.card.querySelectorAll('.lineup .stat b').forEach(b=>{
       const t=b.textContent.trim().toLowerCase();
@@ -1250,7 +1366,18 @@ class ChallengeLobby {
     if(plan.period)this.follow(plan.end,async (rev,count=this.actionCount)=>{
       const fresh=await this.request('status',{room:id,mode});
       if(this.version!==rev||this.busy===rev||this.actionCount!==count)return;
-      await this.next(fresh,plan.retain?intent:null,data);
+      // The wallet can cover this tab when confirmation arrives. Re-evaluate
+      // the first visible snapshot even if the server state is unchanged.
+      let nextIntent=plan.retain?intent:null;
+      // If the deposit response and the immediate recovery read were both
+      // lost, the next successful server snapshot can still start the game.
+      // This intent can only start play, never trigger another payment.
+      const wallet=this.activeSession()?.wallet;
+      if(!nextIntent&&mode==='sol'&&data.splitProgram&&fresh.id===id&&fresh.seat===data.seat&&
+        data.players?.[data.seat]?.wallet===wallet&&fresh.players?.[fresh.seat]?.wallet===wallet&&
+        fresh.terms?.entry===data.terms?.entry&&this.canResume(fresh)&&this.waitingRoom()===id)
+        nextIntent={id,stake:data.terms.entry,wallet,approved:true};
+      await this.next(fresh,nextIntent,hidden&&!document.hidden?null:data);
     },plan.period);
     if(plan.prompt)this.run(rev=>this.sign(data,rev));
     // V2 still requires wallet approval. Never reconnect, retry a declined

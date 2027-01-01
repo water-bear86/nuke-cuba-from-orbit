@@ -79,8 +79,10 @@ const rpc=async(method,params)=>{
  if(method==='getBalance')return {value:Number(vm.getBalance(params[0])||0)};
  if(method==='getLatestBlockhash')return {value:{blockhash:vm.latestBlockhash(),lastValidBlockHeight:blockHeight+159}};
  if(method==='getSignatureStatuses'){
-   const receipt=vm.getTransaction(params[0][0]);
-   return {value:[receipt?{confirmationStatus:'finalized',err:receipt instanceof FailedTransactionMetadata?'failed':null}:null]};
+   return {value:params[0].map(signature=>{
+     const receipt=vm.getTransaction(signature);
+     return receipt?{confirmationStatus:'finalized',err:receipt instanceof FailedTransactionMetadata?'failed':null}:null;
+   })};
  }
  if(method==='sendTransaction'){
    const [wire]=params;
@@ -543,7 +545,7 @@ async function duel(a,b,winner,bid,stake){
  vm.addProgram(splitProgram,splitBin);
  let missingStatus=false,transactionHistory=null;
  const splitRpc=async(method,args)=>{
-   if(missingStatus&&method==='getSignatureStatuses')return {value:[null]};
+   if(missingStatus&&method==='getSignatureStatuses')return {value:args[0].map(()=>null)};
    if(missingStatus&&method==='getTransaction')return transactionHistory;
    if(method==='getAccountInfo'&&[splitProgram,splitLoader].includes(args[0])){
      const executable=args[0]===splitProgram;

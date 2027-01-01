@@ -127,6 +127,46 @@ const click=async sel=>{
   assert.match(el.textContent,/ALICE vs ROCCO/);
   assert.equal(approvals,0);
   assert.equal(signIns,1);
+  const splitProgram='test-split',base={
+    id:room,seat:0,mode:'sol',phase:'play',splitProgram,terms,
+    players:[{name:'ALICE',wallet:alice.address,ready:false},{name:rival.name,wallet:'rival',ready:false}],
+    entries:[{sig:'a',finalized:true},{sig:'b',finalized:true}],expires:now+300000
+  };
+  book.rooms[room]={...base,players:[{...base.players[0],id:nonce},{...base.players[1],id:'rivalSession'}]};
+  const resume=()=>{
+    lobby.info={...info(),splitProgram};
+    lobby.board();
+    const mine=el.querySelector('.bbMine');
+    assert(mine);
+    assert.equal(mine.querySelectorAll('button').length,1);
+    assert.equal(el.querySelector('.bbChallenge'),null);
+    return mine.querySelector('button').textContent;
+  };
+  assert.equal(resume(),'Play');
+  book.rooms[room].players[0].ready=true;
+  assert.equal(resume(),'View');
+  assert.match(el.querySelector('.bbMine').textContent,/Waiting for rival/);
+  const show=state=>{
+    const plan=w.Orbital.call('rooms.show',{data:{...base,phase:'sign',time:now,refundAt:now+86400000,...state}});
+    const card=w.document.createElement('div');
+    card.innerHTML=plan.body;
+    return {plan,card};
+  };
+  const matched=show({signed:false,entryStates:['unpaid','paid'],entryPayments:[null,'signed']});
+  assert.deepEqual(matched.plan.buttons.filter(b=>b[2]==='play').map(b=>b[0]),['approve']);
+  assert.match(matched.card.querySelector('.feeLine').textContent,/3%/);
+  assert.match(matched.card.querySelector('.prize').textContent,/0[.]0194 SOL/);
+  assert(!matched.card.querySelector('details[open]'));
+  assert(matched.card.querySelector('details.paymentLinks a[href$="/signed"]'));
+  const waiting=show({signed:true,entryStates:['paid','unpaid'],entryPayments:['verified',null]});
+  assert.equal(waiting.plan.title,'ENTRY PAID');
+  assert(!waiting.plan.buttons.some(b=>b[2]==='play'));
+  assert.match(waiting.card.textContent,/Waiting for your rival/);
+  const done=show({phase:'play',deadline:now+200000,players:[{...base.players[0],ready:true},base.players[1]]});
+  assert.equal(done.plan.title,'ROUND DONE');
+  assert.match(done.card.querySelector('.roomClock').textContent,/Rival has/);
+  assert(!done.plan.buttons.some(b=>b[0]==='play'));
+  console.log('PASS split room payment summary, one-action resume, pending rival, and correct reply clock');
   console.log('PASS unified hill and Battleboard, one sign-in, direct challenge at selected stake, private invite and no payment prompt for insufficient funds');
  }finally{lobby.hide();w.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

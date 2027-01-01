@@ -379,6 +379,11 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
         let original = seat(r, id);
         row["seat"] = json!(index);
         signing_status(&mut row, r, if split(r) { index } else { original });
+        if split(r) && r["phase"] == "play" {
+            if let Some(i) = index {
+                row["ready"] = (r["players"][i]["ready"] == true).into();
+            }
+        }
         if index != original {
             row["recovered"] = true.into();
         }

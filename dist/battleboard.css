@@ -38,6 +38,11 @@
   gap:18px;align-items:start;
 }
 .lobbyHill,.lobbyArena{display:grid;gap:14px;min-width:0}
+/* A player with a seat should get back to that duel before setting a new stake. */
+#hillCard.isBoard:has(.bbMine) .playDeck .stakes{display:none}
+#hillCard.isBoard:has(.bbMine) .playDeck:not(:has(#boardStatus:not(:empty))){display:none}
+#hillCard.isBoard .bbMine{background:#12354491;border-bottom:2px solid #307078}
+#hillCard.isBoard .bbMine h3{margin-top:0;padding-top:.85em;color:#83ffe2}
 
 /* Left column: Havana hill + leaderboard */
 #hillCard.isBoard .throne{
@@ -241,6 +246,45 @@
 #hillCard:not(.isBoard) .lineup .stat{padding:8px 4px;font-variant-numeric:tabular-nums}
 #hillCard:not(.isBoard) .lineup .stat b[data-status="ready"]{color:#77ffdf}
 #hillCard:not(.isBoard) .lineup .stat b[data-status="waiting"]{color:#ffe04a}
+#hillCard:not(.isBoard) .duelScore{padding:.45em .9em .6em}
+#hillCard .duelScore .stat{text-align:left}
+#hillCard .duelScore .stat b{font-variant-numeric:tabular-nums;color:#fff7d8}
+#hillCard .duelScore .prize{margin:0 0 .4em}
+#hillCard .feeLine,#hillCard .signingHint,#hillCard .duelWin small{
+  display:block;line-height:1.45;color:#bbf8ff;font-size:.82em
+}
+#hillCard .roomClock{
+  display:flex;align-items:center;justify-content:center;gap:.7em;font-size:.86em;
+}
+#hillCard .roomClock time{
+  color:#ffe04a;font:1.05em/1.4 Press,monospace;white-space:nowrap;
+}
+#hillCard .duelScore~p,#hillCard .matchSetup p,#hillCard .matchRules p{margin:.54em auto}
+#hillCard .duelWin strong{font-size:1.18em;color:#83ffe2}
+#hillCard .duelWin small{margin-top:.25em}
+#hillCard .paymentLinks,#hillCard .payoutRules{font-size:.86em;margin:.3em auto}
+#hillCard .paymentLinks summary,#hillCard .payoutRules summary,#hillCard .matchRules summary{
+  color:#83ffe2;cursor:pointer;line-height:1.4;padding:.4em 0
+}
+#hillCard summary:focus-visible{outline:2px solid #ffe04a;outline-offset:2px}
+#hillCard .paymentLinks div{display:flex;align-items:center;justify-content:center;gap:.5em 1em;flex-wrap:wrap}
+#hillCard .paymentLinks a{display:inline-block;padding:.45em 0}
+#hillCard .matchRules{text-align:left}
+#hillCard .matchRules details{border-top:2px dashed #4a4177}
+#hillCard .matchRules details:first-of-type{margin-top:.8em}
+#hillCard .matchRules p,#hillCard .payoutRules p{
+  text-align:left;text-wrap:pretty;font:600 16px/1.5 system-ui,sans-serif;color:#edebff;letter-spacing:0;text-shadow:none
+}
+#hillCard .matchRules .ruleEnd{padding:0;border:0}
+#hillCard .matchRules details p{margin-top:0}
+#hillCard .matchSetup .prize{margin-top:.8em}
+#hillCard .nameSlot:empty,#hillCard #hint:empty{display:none}
+#hillCard .duelScore~#hint:not(:empty){color:#ffdaac;margin:.7em auto;text-wrap:pretty}
+#hillCard:not(.isBoard) #actions:not(:has(.play)){
+  display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:.55em
+}
+#hillCard:has(.duelScore) .proofLinks{margin:.85em auto 0;border-top:2px dashed #55478a;padding-top:.32em}
+#hillCard:has(.duelScore) .proofLinks .small{font-size:.85em}
 #hillCard:not(.isBoard) input[readonly]{
   width:100%;padding:11px 12px;margin:4px 0 8px;
   background:#070529;border:2px solid #76edde;color:#c9fff5;
@@ -387,12 +431,19 @@
   #hillCard.isBoard .lobbyHead h2{text-align:center;font-size:clamp(18px,4.8vw,28px)}
   #hillCard.isBoard .lobbyHead #pvpIdentity{flex:auto;min-width:0;max-width:none}
   .lobbyDeck{grid-template-columns:1fr;gap:14px}
+  .lobbyDeck:has(.bbMine) .lobbyArena{order:-1}
   #hillCard.isBoard .hillBanner{aspect-ratio:3.45}
 }
 @media(max-width:520px){
   #hillCard.isBoard{width:94vw;font-size:14px}
   #hillCard.isBoard .throne{--gutter:11px;padding:0 var(--gutter) 11px}
   #hillCard.isBoard .hillBanner{aspect-ratio:3.2;margin-bottom:9px}
+  #hillCard:not(.isBoard){width:94vw;padding-bottom:18px;font-size:15px}
+  #hillCard:not(.isBoard) .duelScore{padding:.32em .7em .5em}
+  #hillCard:not(.isBoard) .duelScore .stat{padding:.38em 0}
+  #hillCard:not(.isBoard) #actions{margin-top:10px}
+  #hillCard:not(.isBoard) #actions .actionRow{gap:7px}
+  #hillCard:not(.isBoard) #actions .small:not(.alt){font-size:13px;padding:.44em .7em}
   .playDeck{padding:12px 11px 13px;gap:10px}
   #hillCard.isBoard .playDeck .pickGrid{gap:6px}
   #hillCard.isBoard .playDeck .pickGrid button{height:40px;font-size:13px}
@@ -417,6 +468,13 @@
   #hillCard.isBoard #actions .small{flex:1 1 calc(50% - 8px);padding:.5em .6em;font-size:13px}
   #walletBackdrop{align-items:end;padding:0}
   #walletSheet{width:100%;max-height:90vh;border-inline:0;border-bottom:0;box-shadow:0 -8px 28px rgba(3,1,20,.8),inset 0 -5px #38225c;padding:16px 14px max(18px,env(safe-area-inset-bottom))}
+}
+@media(max-height:520px) and (orientation:landscape){
+  #hillCard:not(.isBoard){font-size:14px;padding-block:14px}
+  #hillCard:not(.isBoard) h2{margin-bottom:.45em}
+  #hillCard:not(.isBoard) .duelScore{padding:.3em .7em .4em}
+  #hillCard:not(.isBoard) .duelScore .stat{padding:.2em 0}
+  #hillCard:not(.isBoard) .duelScore~p{margin:.28em 0}
 }
 @media(max-width:430px){
   .bbRow:not(.bbRival):not(.bbInbox .bbRow){grid-template-columns:minmax(0,1fr) auto;gap:.22em .48em}

@@ -240,10 +240,14 @@ function escrow(request=rpc,key,house,program,splitProgram){
   check(secret.asymmetricKeyType==='ed25519'&&new Set([SYSTEM,house,referee,address(program)]).size===4,'Invalid referee or program.',503);
   if(splitProgram)check(new Set([SYSTEM,house,referee,program,address(splitProgram)]).size===5,'Invalid split program.',503);
   const ready=()=>verifyProgram(request,program);
+  // Only the finalized, immutable program and a complete fee quote are reusable.
+  // Player funds, network identity and the referee balance are checked live.
+  const pinned=briefly(()=>verifyProgram(request,splitProgram,true),60000);
+  const rentFloor=briefly(()=>request('getMinimumBalanceForRentExemption',[0,{commitment:'confirmed'}]),0);
   const splitReady=async()=>{
     check(splitProgram,'Split payments unavailable.',503);
-    const [,balance,rent]=await Promise.all([verifyProgram(request,splitProgram,true),
-      request('getBalance',[referee,{commitment:'confirmed'}]),request('getMinimumBalanceForRentExemption',[0,{commitment:'confirmed'}])]);
+    const [,balance,rent]=await Promise.all([mainnet(request),
+      request('getBalance',[referee,{commitment:'confirmed'}]),rentFloor(),pinned()]);
     check(Number.isSafeInteger(rent)&&rent>0&&Number.isSafeInteger(balance?.value)&&balance.value>=rent+50000,
       'Automatic payouts need a network fee top-up. New entries paused.',503);
   };
@@ -251,7 +255,7 @@ function escrow(request=rpc,key,house,program,splitProgram){
   const costs=briefly(async()=>{
     const [block,reserve]=await Promise.all([
       request('getLatestBlockhash',[{commitment:'finalized'}]),
-      request('getMinimumBalanceForRentExemption',[0,{commitment:'confirmed'}])
+      rentFloor()
     ]);
     check(Number.isSafeInteger(reserve)&&reserve>0&&block?.value?.blockhash,'Cannot price this entry. Try again.',503);
     // Quote the unsigned escrow messages with placeholder seats. Their keys
@@ -305,8 +309,8 @@ function escrow(request=rpc,key,house,program,splitProgram){
   async function prepareEntry(r,i){
     await verifyRoom(r);
     const payer=r.players[i].wallet;
-    await Promise.all([splitReady(),checkFunds(payer,r.stake,true)]);
-    const {value:hash}=await request('getLatestBlockhash',[{commitment:'confirmed'}]);
+    const [,,{value:hash}]=await Promise.all([splitReady(),checkFunds(payer,r.stake,true),
+      request('getLatestBlockhash',[{commitment:'confirmed'}])]);
     check(hash?.blockhash&&Number.isSafeInteger(hash.lastValidBlockHeight),'Cannot prepare entry.',503);
     const tx=compile(r,4+i,payer,hash);
     r.entryOffers??=[null,null];r.entryOffers[i]=hash;
@@ -332,7 +336,7 @@ function escrow(request=rpc,key,house,program,splitProgram){
     const [heightNow,blockhashValid]=await Promise.all([
       request('getBlockHeight',[{commitment:'confirmed'}]),
       changedBlockhash?request('isBlockhashValid',[entryMeta.blockhash,{commitment:'confirmed'}]):null,
-      checkFunds(who,r.stake,true),verifyProgram(request,splitProgram,true)
+      checkFunds(who,r.stake,true),pinned()
     ]);
     if(changedBlockhash)check(blockhashValid?.value===true,'Entry expired. Try again.',409);
     else check(Number.isSafeInteger(heightNow)&&heightNow<=hash.lastValidBlockHeight,'Entry expired. Try again.',409);
@@ -413,18 +417,48 @@ function escrow(request=rpc,key,house,program,splitProgram){
     r.payout={op,hash:offer.hash,sig:bs58.encode(sig),wire:encode({...tx,signatures})};
     delete r.offers;
   }
-  async function advance(tx,room,entrySeat){
+  // Two room polls can land together. Share only outstanding work on the
+  // same signed payment. Never reuse a previous poll's decision.
+  const checking=new Map();
+  function advance(tx,room,entrySeat){
+    if(!room?.splitProgram)return advanceOnce(tx,room,entrySeat);
+    const id=JSON.stringify([room.id,entrySeat,tx.sig]);
+    if(!checking.has(id))checking.set(id,advanceOnce(tx,room,entrySeat).finally(()=>checking.delete(id)));
+    return checking.get(id);
+  }
+  // Resolve both seats in one RPC, preserving the position of null results.
+  // A missing row is a transport failure, not a declined payment.
+  const lookups=new Map();
+  function signatureStatus(sig,history){
+    return new Promise((resolve,reject)=>{
+      let batch=lookups.get(history);
+      if(!batch||batch.length>=256){
+        batch=[];
+        lookups.set(history,batch);
+        queueMicrotask(async()=>{
+          if(lookups.get(history)===batch)lookups.delete(history);
+          try{
+            const {value}=await request('getSignatureStatuses',[batch.map(x=>x.sig),{searchTransactionHistory:history}]);
+            check(Array.isArray(value)&&value.length===batch.length,'Missing signature status.',503);
+            batch.forEach((x,i)=>x.resolve(value[i]));
+          }catch(error){for(const x of batch)x.reject(error)}
+        });
+      }
+      batch.push({sig,resolve,reject});
+    });
+  }
+  async function advanceOnce(tx,room,entrySeat){
     let stage='network';
     try{
       await mainnet(request);
-      const status=async()=>{
+      const status=async(history=true)=>{
         stage='status';
-        const statuses=(await request('getSignatureStatuses',[[tx.sig],{searchTransactionHistory:true}])).value;
-        check(Array.isArray(statuses)&&statuses.length===1&&statuses[0]!==undefined,'Missing signature status.',503);
-        return statuses[0];
+        const value=await signatureStatus(tx.sig,history);
+        check(value===null||value&&Object.hasOwn(value,'err'),'Invalid signature status.',503);
+        return value;
       };
-      const state=await status();
-      if(state)return state.confirmationStatus==='finalized'?(state.err?'failed':'paid'):'pending';
+      const state=await status(!room?.splitProgram);
+      if(state)return state.confirmationStatus==='finalized'?(state.err===null?'paid':'failed'):'pending';
       stage='height';
       const current=await height();
       check(Number.isSafeInteger(current)&&Number.isSafeInteger(tx.hash?.lastValidBlockHeight),'Missing block height.',503);

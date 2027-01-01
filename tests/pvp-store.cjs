@@ -38,6 +38,24 @@ const db=storage(false,api,pause);
   await assert.rejects(noVersion.update(BOOK,b=>({...b,total:5})),{code:'PVP_BUSY'});assert.equal(writes,old);
   const unavailable=storage(false,{...api,async put(){throw Error('timeout')}},pause);
   await assert.rejects(unavailable.update(BOOK,b=>({...b,total:42})),/timeout/);
+  const more=b=>({...b,total:b.total+1});
+  const merged=await Promise.allSettled([db.play(more),db.play(()=>{throw Error('invalid turn')}),db.play(more)]);
+  assert.equal(merged[0].value.total,2);
+  assert.match(merged[1].reason.message,/invalid turn/);
+  assert.equal(merged[2].value.total,3);
+  assert.equal(book.total,3);assert.equal(writes,old+1);
+  let attempts=0;
+  const reset=storage(false,{...api,async put(...a){
+    if(!attempts++){book.total=12;etag++;throw new Conflict()}
+    return api.put(...a);
+  }},pause);
+  const turns=await Promise.all([reset.play(more),reset.play(more)]);
+  assert.deepEqual(turns.map(b=>b.total),[13,14]);
+  assert.equal(attempts,2);assert.equal(book.total,14);
+  const lost=await Promise.allSettled([unavailable.play(more),unavailable.play(more)]);
+  assert(lost.every(r=>r.status==='rejected'&&r.reason.message==='timeout'));
+  assert.equal(book.total,14);
+  console.log('PASS concurrent turns share a write, isolate errors and reapply both moves after a conflict');
   const locked=storage(false,{...api,async put(){throw new Conflict()}},pause);
   await assert.rejects(locked.update(BOOK,b=>({...b,total:55})),{status:409,code:'PVP_BUSY'});
   book=empty();book.rooms.a={phase:'open',expires:100,players:[{id:'x',name:'Al'}]};

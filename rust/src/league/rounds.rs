@@ -137,7 +137,7 @@ pub(super) fn pitch(room: &mut V, i: usize, args: &V, now: u64) -> Outcome<()> {
         403,
         "You are a spectator.",
     )?;
-    let p = &mut room["players"][i];
+    let p = &room["players"][i];
     let index = array(&p["shots"]).len();
     if body["action"] == "swing" && !p["last"].is_null() && p["last"]["id"] == body["pitchId"] {
         return Ok(());
@@ -164,8 +164,21 @@ pub(super) fn pitch(room: &mut V, i: usize, args: &V, now: u64) -> Outcome<()> {
             } else {
                 game::duel_pitch(seed, index)
             };
+            // Leave room for the opening announcement, then keep the same
+            // rhythm between regular pitches. Never move an issued start
+            // when a player reconnects or a response has to be retried.
+            let windup = match (v3, round, index) {
+                (false, _, _) => 2100,
+                (true, 0, 0) => 1400,
+                (true, 0, _) => 850,
+                (true, _, _) => 1900,
+            };
+            let mut start = now + windup;
+            if v3 && round == 0 && index + 1 == rules::pitches(round) {
+                start = start.max(number(&p["start"]) + 10_500);
+            }
             room["players"][i]["pitch"] =
-                json!({"id": args["pitchId"], "start": now + 2100, "ball": ball});
+                json!({"id": args["pitchId"], "start": start, "ball": ball});
         }
         return Ok(());
     }
@@ -189,7 +202,9 @@ pub(super) fn pitch(room: &mut V, i: usize, args: &V, now: u64) -> Outcome<()> {
     } else {
         json!([elapsed, mv])
     };
-    p["last"] = json!({"id": pitch["id"], "input": input});
+    let last = json!({"id": pitch["id"], "input": input});
+    let p = &mut room["players"][i];
+    p["last"] = last;
     remove(p, "pitch");
     let shots = p["shots"].as_array_mut().ok_or("503:Missing shots.")?;
     shots.push(input);
@@ -271,6 +286,11 @@ pub(super) fn summary(room: &V, id: &V, now: u64) -> Outcome {
             let shots = array(&p["shots"]);
             out["turn"] = copy_keys(p, &["pitch"]);
             out["turn"]["index"] = shots.len().into();
+            // The HUD can follow the other batter without exposing any
+            // pitch, signature, choice or provisional score to their rival.
+            if players.len() == 2 {
+                out["turn"]["rivalPitches"] = array(&players[1 - i]["shots"]).len().into();
+            }
             if !shots.is_empty() {
                 let round = number(&room["round"]);
                 let seed = number(&room["seed"]) as u32;
@@ -416,7 +436,12 @@ mod tests {
                 let who = room["players"][seat]["id"].clone();
                 let view = summary(&room, &who, now).unwrap();
                 assert_eq!(view["scoring"], 3);
+                assert_eq!(view["turn"]["rivalPitches"], if seat == 0 { 0 } else { 6 });
                 assert!(!view.to_string().contains("\"seed\""));
+                let start = number(&view["turn"]["pitch"]["start"]);
+                assert_eq!(start - now, if index == 0 { 1400 } else { 850 });
+                pitch(&mut room, seat, &request, now + 300).unwrap();
+                assert_eq!(room["players"][seat]["pitch"]["start"], start);
                 let ball = &view["turn"]["pitch"]["ball"];
                 assert_eq!(ball["id"], index);
                 assert_eq!(
@@ -437,7 +462,7 @@ mod tests {
                 }
                 let movement = contact.then_some("left");
                 let shot = json!({"body":{"action":"swing","round":0,"index":index,
-                    "move":movement,"pitchId":id},"received":now+2100+1548});
+                    "move":movement,"pitchId":id},"received":start+1548});
                 now += 3700;
                 pitch(&mut room, seat, &shot, now).unwrap();
                 if contact {

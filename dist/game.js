@@ -69,40 +69,69 @@ function serverElapsed(){
 function returnToRoom(round){
   if(match===round)enterLobby(round.id);
 }
+function matchInterrupted(round){
+  if(match!==round)return;
+  state='lobby';match=null;clearMoves();cancelAnimationFrame(raf);sound.scene('quiet');
+  $('stop').hidden=field.hidden=true;main.dataset.view='lobby';
+  pvp.show('CONNECTION LOST','<p>Rejoin this match to check the last play.</p>',[
+    ['Rejoin match',()=>pvp.open(round.id),'play'],['Back to hill',()=>pvp.open()]
+  ]);
+}
+function rivalProgress(round,data){
+  if(data.round!==round.round)return;
+  const rival=data.players?.[1-round.seat];
+  if(rival?.ready)round.target=rival.score.feet;
+  if(Number.isInteger(data.turn?.rivalPitches))round.rivalPitches=data.turn.rivalPitches;
+  hud();
+}
 async function fetchPitch(round,index){
   try{
-    const data=await pvp.request('pitch',{mode:'sol',room:round.id,round:round.round,index});
+    // An issued pitch keeps its original start time across reconnects.
+    const resume=round.turn?.pitch;
+    const data=resume?.ball?.id===index?round:
+      await pvp.playRequest('pitch',{mode:'sol',room:round.id,round:round.round,index});
     if(match!==round)return;
     const active=data.turn?.pitch;
-    if(!active||data.round!==round.round){returnToRoom(round);return}
+    if(!active||active.ball?.id!==index||data.round!==round.round){returnToRoom(round);return}
+    // Freeze the estimate while this pitch is on screen. It must not jump
+    // if the browser clock changes or a previous request finishes late.
+    round.serverOffset=pvp.pitchOffset();
     round.livePitch=active;pitch=active.ball;
+    rivalProgress(round,data);
     if(state==='play')$('prompt').textContent='Get ready';
-  }catch{returnToRoom(round)}
+  }catch{matchInterrupted(round)}
 }
 async function sendSwing(round,move){
   const token=round.livePitch;
   setPhase('checking');
-  $('prompt').textContent='Checking swing…';
+  // The bat moves at input time. The referee still decides contact, flight
+  // and score from the signed move and server arrival time.
+  round.move=move;
+  if(move!==null){swung=clock;sound.swing()}
+  $('prompt').textContent='';
   try{
     const data=await pvp.sendSwing(round,token,move);
     if(match!==round)return;
     if(data.call?.id!==token.id){returnToRoom(round);return}
     round.result=data;
+    rivalProgress(round,data);
     const input=data.call.input;
     const flight=input&&game.swing(pitch,...input);
     if(!flight){
-      if(input){missed=true;pitch.missAt=elapsed;sound.swing()}
+      if(input){missed=true;pitch.missAt=elapsed}
       elapsed=pitch.duration+pitch.window;callAtPlate();
     }else{
-      elapsed=input[0]/1000;swung=clock;
+      elapsed=input[0]/1000;
       contact(flight,input[1]);
     }
-  }catch{returnToRoom(round)}
+  }catch{matchInterrupted(round)}
 }
 const pvp=new ChallengeLobby(home,async round=>{
+  const rev=pvp.version;
   arm();
   if(await ready===false)throw Error('Field failed to load. Reload to retry.');
-  if(state!=='lobby')return;
+  if(state!=='lobby'||pvp.version!==rev)return;
+  if(round.mode==='sol'&&document.hidden)throw Error('Return to this tab to start the game.');
   match=round;selected=0;begin();
 });
 function enterLobby(code=''){
@@ -133,6 +162,7 @@ let finger=null;
 function clearMoves(){held.clear();finger=null}
 function stance(){
   if(phase==='contact')return fly.move;
+  if(phase==='checking')return match?.move||'';
   if(missed||!(phase==='pitch'||phase==='ready'))return '';
   if(review)return review.clip.move;
   return finger?.move||moves[Array.from(held).at(-1)]||'';
@@ -162,8 +192,10 @@ function resize(){
 window.addEventListener('resize',resize);
 function hud(){
   $('hud').classList.toggle('h2h',!!match);
-  $('rival').textContent=match?'Target':'Tremp';$('side').textContent=match?'You':'Fudel';
-  $('targetFeet').textContent=match?(match.target??'...'):3;
+  const tracking=ranked()&&match.target==null;
+  $('rival').textContent=tracking?'Rival':match?'Target':'Tremp';$('side').textContent=match?'You':'Fudel';
+  $('targetFeet').textContent=tracking?(match.rivalPitches??match.turn.rivalPitches??0)+'/'+game.limit:
+    match?(match.target??'...'):3;
   if(match){
     $('runs').textContent=game.feet;
     $('inning').textContent=match.round>0?'OT '+match.round:'P '+game.pitches+'/6';
@@ -198,15 +230,15 @@ function spark(x,y,n,colors){
 function windup(){
   setPhase('ready');pose=0;swung=-8;waiting=false;missed=false;strikeLevel=0;
   prevOrigin=pitch?pitch.origin:.5;pitch=game.pitch();
+  $('prompt').textContent='';
   if(ranked()){
     match.livePitch=null;
     fetchPitch(match,pitch.id);
   }
-  $('prompt').textContent='';
   if(match){
     hud();
     if(match.round>0)banner('SUDDEN DEATH','One pitch each. Keep going until someone wins.',1.56);
-    else if(pitch.id===0)banner('SIX PITCHES','Swing on green. Uncaught feet count.',1.85);
+    else if(pitch.id===0)banner('SIX PITCHES',ranked()?'Swing on green':'Swing on green. Uncaught feet count.',ranked()?1.1:1.85);
     else if(pitch.id===5)banner('LAST PITCH',game.feet+' FT',.83);
     return;
   }
@@ -216,9 +248,9 @@ function windup(){
   }
 }
 function launch(){
-  setPhase('pitch');elapsed=0;$('callout').hidden=true;
+  setPhase('pitch');elapsed=ranked()?Math.max(0,serverElapsed()):0;$('callout').hidden=true;
   $('prompt').textContent=pitch.warm?'Wait for green':pitch.wide?'Wide pitch! Don’t swing':pitch.gold?'Gold pitch! Bigger sweet spot':pitch.id<4?'Swing on green':'';
-  sound.pitch(pitch);
+  if(elapsed<pitch.duration)sound.pitch(pitch,pitch.duration-elapsed);
 }
 function swing(){
   if(state!=='play'||phase!=='pitch'||missed)return;
@@ -299,7 +331,7 @@ function pickReplay(){
   return skipNextHighlight;
 }
 function highlight(){
-  if(!reviewed&&pickReplay())instantReplay(true);
+  if(!ranked()&&!reviewed&&pickReplay())instantReplay(true);
   else nextPlay();
 }
 function advance(dt){
@@ -309,6 +341,10 @@ function advance(dt){
   if(clock>bannerEnd)$('callout').hidden=true;
   for(const s of sparks){s.life-=dt;s.x+=s.dx*dt;s.y+=s.dy*dt;s.dy+=u*.85*dt}
   sparks=sparks.filter(s=>s.life>0);
+  if(ranked()&&previous<.55&&age>=.55){
+    if(phase==='checking')$('prompt').textContent='Checking swing…';
+    else if(phase==='ready'&&!match.livePitch)$('prompt').textContent='Fetching pitch…';
+  }
   if(phase==='pitch')elapsed=ranked()?serverElapsed():elapsed+dt;
   const canLaunch=phase==='ready'&&(ranked()?match.livePitch&&serverElapsed()>=0:clock>=bannerEnd&&age>.54);
   const flags=(canLaunch?1:0)|(pitch.warm?2:0)|(strikeLevel===3?4:0)|
@@ -542,9 +578,11 @@ function plate(){
       bomb(mix(p.x,tx,t),mix(p.y,zy,t)-Math.sin(Math.PI*t)*u*.046,u*.111,-Math.PI*.5*t);
     }else fireball(tx,zy+u*.075,u*(1.17+strikeLevel*.19),hit);
   }
-  if(phase==='pitch'){
+  if(phase==='pitch'||(phase==='checking'&&age<.15)){
     const t=elapsed/pitch.duration,p=down(t),q=down(t+.002);
+    if(phase==='checking'){g.save();g.globalAlpha=1-age/.15}
     bomb(p.x,p.y,u*.111,Math.atan2(-(q.x-p.x),q.y-p.y));
+    if(phase==='checking')g.restore();
   }
   if(phase==='contact'){
     const t=clamp((age-.055)/.2,0,1);
@@ -1175,7 +1213,9 @@ document.addEventListener('keydown',e=>{
   }
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
-window.addEventListener('blur',pause);
+// Wallet sheets and focus changes can blur a still-visible tab. Ranked
+// pitches keep their server clock. A genuinely hidden tab returns to its room.
+window.addEventListener('blur',()=>{if(ranked())clearMoves();else pause()});
 const invite=new URL(location.href).searchParams.get('duel');
-if(invite||new URL(location.href).searchParams.has('pvp'))enterLobby(invite||'');
+if(invite||new URL(location.href).searchParams.has('pvp')||pvp.waitingRoom?.())enterLobby(invite||'');
 })();

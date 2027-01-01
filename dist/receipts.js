@@ -70,8 +70,26 @@
       }
     };
     let attempts=0;
+    const retry=control('button','Check cNFT');
+    retry.onclick=async()=>{
+      if(retry.disabled||!row.isConnected)return;
+      retry.disabled=true;
+      try{
+        const result=await options.refresh();
+        if(!row.isConnected)return;
+        if(trophy(result)){
+          status.textContent='';
+          if(result.status!=='pending')retry.remove();
+        }else status.textContent='Still waiting for the cNFT.';
+      }catch{status.textContent='Could not check the cNFT. Try again.'}
+      finally{retry.disabled=false}
+    };
     function poll(){
-      if(!options.refresh||attempts++>=14)return;
+      if(!options.refresh)return;
+      if(attempts++>=14){
+        if(duel&&receipt.mode==='sol'&&!row.contains(retry))row.insertBefore(retry,status);
+        return;
+      }
       setTimeout(async()=>{
         if(!row.isConnected)return;
         try{
