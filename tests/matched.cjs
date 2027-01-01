@@ -7,7 +7,7 @@ const read=file=>fs.readFileSync(__dirname+'/../dist/'+file,'utf8');
 const source=['stakes.js','battleboard.js','challenges.js'].map(read).join('\n')+'\nwindow.Lobby=ChallengeLobby;';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const id='d'.repeat(24),nonce='a'.repeat(64),fundingId='test-blockhash',entry='AQID';
-async function match(host,rejectFirst=false,linkOnly=false){
+async function match(host,rejectFirst=false,linkOnly=false,{resume=false,changedStatus,hideOnStatus=false,lostReply=false}={}){
   const {window:w}=new JSDOM(read('index.html'),{
     url:'https://example.org/?pvp=board',runScripts:'outside-only',pretendToBeVisual:true
   });
@@ -23,7 +23,7 @@ async function match(host,rejectFirst=false,linkOnly=false){
     session:{...alice,until:now+43200000},me:{name:alice.name,id:'a'.repeat(24),until:now+90000},
     open:host?[]:[{id,terms,phase:'open',names:[bob.name],expires}]};
   const calls=[],approvals=[],games=[];
-  let phase='open',poll;
+  let phase='open',poll,returned=false;
   const lobby=new w.Lobby(()=>{},game=>{games.push(game);lobby.hide()});
   // Advance status reads on demand instead of waiting for real polling intervals.
   lobby.follow=(_end,refresh)=>{poll=async()=>{await refresh(lobby.version);await tick()}};
@@ -40,7 +40,7 @@ async function match(host,rejectFirst=false,linkOnly=false){
   function room(){
     const view={mode:'sol',id,terms,expires,phase,seat,round:0,busy:phase!=='open',linkOnly,
       players:phase==='open'?[players[0]]:players};
-    if(phase==='sign')return {...view,entry,fundingId,signed:false};
+    if(phase==='sign')return {...view,entry,fundingId,signed:false,otherSigned:returned,fundingRenewed:false};
     if(phase==='confirm')return {...view,signed:true,fundingId};
     if(phase==='play')return {...view,payment:'finalized',turn:{index:0}};
     return view;
@@ -50,13 +50,24 @@ async function match(host,rejectFirst=false,linkOnly=false){
     calls.push(body);
     const reply=data=>({ok:true,json:async()=>structuredClone(data)});
     switch(body.action){
-      case 'lobby':case 'heartbeat':return reply(info);
+      case 'lobby':case 'heartbeat':
+        if(returned)return reply({...info,own:[{id,terms,expires,seat,phase,
+          ...(phase==='sign'?{signed:false,otherSigned:true,fundingRenewed:false}:{}),
+          names:room().players.map(p=>p.name)}]});
+        return reply(info);
       case 'sync':return reply({time:Date.now()});
       case 'create':return reply(room());
       case 'join':phase='sign';return reply(room());
-      case 'status':return reply(!host&&phase==='open'?{...room(),seat:-1}:room());
+      case 'status':
+        if(returned&&hideOnStatus)
+          Object.defineProperty(w.document,'hidden',{value:true,configurable:true});
+        if(returned&&phase==='sign'&&changedStatus)return reply(changedStatus(room()));
+        return reply(!host&&phase==='open'?{...room(),seat:-1}:room());
       case 'preflight':return reply(room());
-      case 'sign':phase='confirm';return reply(room());
+      case 'sign':
+        phase='confirm';
+        if(lostReply)throw Error('Connection lost after approval');
+        return reply(room());
       default:throw Error('Unexpected action '+body.action);
     }
   };
@@ -76,8 +87,48 @@ async function match(host,rejectFirst=false,linkOnly=false){
       await poll();
       assert.equal(approvals.length,0,'An unmatched host cannot sign yet');
       assert.equal(count('preflight'),0);
-      phase='sign';
-      await poll();
+      if(resume){
+        const back=[...card.querySelectorAll('#actions button')].find(b=>b.textContent==='Back to hill');
+        assert(back&&!back.disabled,card.textContent);
+        returned=true;
+        back.click();await tick();
+        const own='.bbMine [data-room="'+id+'"]';
+        assert(card.querySelector(own),card.textContent);
+        assert.notEqual(card.querySelector(own).textContent,'Sign entry');
+        // A different stake selected for the next match cannot change this entry.
+        await click('.pickGrid [data-stake="10000000"]');
+        phase='sign';
+        await poll();await poll();
+        assert.equal(card.querySelector(own)?.textContent,'Sign entry',card.textContent);
+        assert.match(card.querySelector('.bbMine').textContent,/Rival signed/);
+        assert.equal(approvals.length,0,'A passive board update cannot prompt');
+        assert.equal(count('preflight'),0);
+        const before=calls.length;
+        await click(own);
+        const requests=calls.slice(before).filter(c=>['status','preflight','sign'].includes(c.action));
+        assert.deepEqual(requests.map(c=>c.action),changedStatus||hideOnStatus?['status']:
+          rejectFirst?['status','preflight']:['status','preflight','sign'],card.textContent);
+        assert(requests.every(c=>c.room===id));
+        assert.equal(count('create'),1);assert.equal(count('join'),0);assert.equal(count('presence'),0);
+        if(hideOnStatus){
+          assert.equal(approvals.length,0,'A hidden tab must not prompt');
+          delete w.document.hidden;
+          hideOnStatus=false;
+          await poll();await poll();
+          assert.equal(count('preflight'),0,'Returning to the tab cannot replay a consumed click');
+          assert.equal(approvals.length,0);
+          assert(card.querySelector('#actions .play'),'Approval should remain available manually');
+          return;
+        }
+        if(changedStatus){
+          assert.equal(approvals.length,0,'A different entry must never prompt');
+          assert.equal(games.length,0);return;
+        }
+        assert.equal(requests[1].blockhash,fundingId);
+      }else{
+        phase='sign';
+        await poll();
+      }
     }else{
       if(linkOnly)assert.match(card.textContent,/Join duel/);
       await click(linkOnly?'#actions .play':'.bbPublic [data-room="'+id+'"]');
@@ -104,6 +155,10 @@ async function match(host,rejectFirst=false,linkOnly=false){
     const signed=calls.find(c=>c.action==='sign');
     assert(signed,card.textContent);
     assert.equal(signed.signed,'BAUG');assert.equal(signed.blockhash,fundingId);
+    if(lostReply){
+      assert.equal(calls.at(-1).action,'status');
+      assert.match(card.textContent,/Confirming both entries/);
+    }
     for(const call of calls.filter(c=>['preflight','sign'].includes(c.action))){
       assert.equal(call.mode,'sol');assert.equal(call.room,id);assert.equal(call.network,'solana:mainnet');
     }
@@ -113,6 +168,9 @@ async function match(host,rejectFirst=false,linkOnly=false){
     phase='play';await poll();
     assert.equal(games.length,1,'Expected automatic start after confirmation. '+card.textContent);
     assert.equal(games[0].id,id);assert.equal(games[0].turn.index,0);
+    assert.equal(games[0].terms.entry,terms.entry);
+    assert.equal(games[0].players[games[0].seat].wallet,account.address);
+    assert.equal(approvals.length,rejectFirst?2:1);assert.equal(count('sign'),1);
   }finally{lobby.hide();w.close()}
 }
 async function autoClaim(){
@@ -173,10 +231,21 @@ async function autoClaim(){
 }
 (async()=>{
   await match(false);
+  await match(false,false,false,{lostReply:true});
   await match(true);
   await match(false,true);
   await match(true,true,true);
   await match(false,false,true);
+  await match(true,false,false,{resume:true});
+  await match(true,true,false,{resume:true});
+  await match(true,false,false,{resume:true,hideOnStatus:true});
+  for(const changedStatus of [
+    room=>({...room,id:'f'.repeat(24)}),
+    room=>({...room,terms:Stakes.terms(10_000_000)}),
+    room=>({...room,players:[{...room.players[0],wallet:'carol'},room.players[1]]}),
+    room=>({...room,seat:1,players:room.players.slice().reverse()}),
+    room=>({...room,signed:true}),
+  ])await match(true,false,false,{resume:true,changedStatus});
   await autoClaim();
-  console.log('PASS matched entry and winner claim prompt once, declined wallet waits for manual retry, confirmed entry starts play');
+  console.log('PASS matched and returning host entries, changed offer rejection, single wallet prompts, manual retry, confirmed play and winner claim');
 })().catch(err=>{console.error(err);process.exitCode=1});

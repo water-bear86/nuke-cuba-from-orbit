@@ -41,7 +41,21 @@ pub(super) fn fight(x: &V) -> Result<V, String> {
         return Ok(json!({"action":"decline","id":data["decline"]}));
     }
     if let Some(id) = data["room"].as_str() {
-        if rows(&info["own"]).iter().any(|r| r["id"] == id) {
+        if let Some(room) = rows(&info["own"]).iter().find(|r| r["id"] == id) {
+            if room["phase"] == "sign"
+                && room["signed"] == false
+                && info["session"]["wallet"].is_string()
+                && seat(room).is_some()
+                && rules::valid(n(&room["terms"]["entry"]))
+            {
+                return Ok(json!({"action":"resumeEntry","room":room}));
+            }
+        }
+        if rows(&info["own"])
+            .iter()
+            .chain(rows(&info["latest"]))
+            .any(|r| r["id"] == id)
+        {
             return Ok(json!({"action":"open","id":id}));
         }
         let room = ["incoming", "bids", "open"]

@@ -25,7 +25,7 @@ function account(id){
  return accounts.get(id);
 }
 const balance=id=>Number(vm.getBalance(account(id).wallet)||0);
-let now=100000000,network=GENESIS,txCount=0,offline=false;
+let now=100000000,network=GENESIS,txCount=0,offline=false,blockHeight=21;
 const store={
  async read(k){return structuredClone(records.get(k))},
  async create(k,v){records.set(k,structuredClone(v))},
@@ -73,11 +73,11 @@ const rpc=async(method,params)=>{
  if(method==='getSlot')return 123;
  if(method==='getBlockTime')return Math.floor(now/1000);
  if(method==='getGenesisHash')return network;
- if(method==='getBlockHeight')return 21;
+ if(method==='getBlockHeight')return blockHeight;
  if(method==='getFeeForMessage')return {value:10000};
  if(method==='getMinimumBalanceForRentExemption')return 890880;
  if(method==='getBalance')return {value:Number(vm.getBalance(params[0])||0)};
- if(method==='getLatestBlockhash')return {value:{blockhash:vm.latestBlockhash(),lastValidBlockHeight:180}};
+ if(method==='getLatestBlockhash')return {value:{blockhash:vm.latestBlockhash(),lastValidBlockHeight:blockHeight+159}};
  if(method==='getSignatureStatuses'){
    const receipt=vm.getTransaction(params[0][0]);
    return {value:[receipt?{confirmationStatus:'finalized',err:receipt instanceof FailedTransactionMetadata?'failed':null}:null]};
@@ -219,10 +219,11 @@ async function atBat(id,room,round,hits){
  }
  return view;
 }
-async function collect(id,arg){
+async function collect(id,arg,signer=id){
  const o=await call(id,'prepareClaim',arg);
  const tx=getTransactionDecoder().decode(Buffer.from(o.claim,'base64'));
- const {wallet,key}=account(id);
+ const {wallet,key}=account(signer);
+ assert.equal(o.claimOp,o.canRefund?3:o.winner+1);
  if(!o.canRefund)assert(tx.signatures[account('Referee').wallet]);
  else assert.equal(Object.keys(tx.signatures).length,1);
  const signed=encode({...tx,signatures:{...tx.signatures,[wallet]:sign(null,tx.messageBytes,key)}});
@@ -452,7 +453,10 @@ async function duel(a,b,winner,bid,stake){
  const recovery=await require('../escrow/refund.cjs')(gameRoom.escrow,account('Jack').wallet,rpc);
  assert.equal(recovery.refundLamportsEach,123400000);
  assert.equal(recovery.unsignedTransactionBase64,encode(compile(gameRoom,3,account('Jack').wallet,await bank.latest())));
- const refunded=await collect('Jack',{mode:'sol',room:gameRoom.id});
+ const restore=await call('ReturnJack','presence',{mode:'sol',login:login('ReturnJack','Jack')});
+ const row=restore.latest.find(x=>x.id===gameRoom.id);
+ assert.equal(row.settlement,'refund');assert.equal(row.recovered,true);
+ const refunded=await collect('ReturnJack',{mode:'sol',room:gameRoom.id},'Jack');
  assert(refunded.refunded);assert.equal(balance('Jack'),jack+123400000-5000);
  assert.equal(balance('Rose'),rose+123400000);assert.equal(rawBalance(FEE_ADDRESS),fees);
  assert.equal(rawBalance(gameRoom.escrow),0);
@@ -473,4 +477,64 @@ async function duel(a,b,winner,bid,stake){
  assert.equal((await board()).king.streak,n);
  assert.equal(book().house,rawBalance(FEE_ADDRESS));
  console.log('PASS all 49,901 sizes, matching bids, host and guest payouts, stake substitution, custom refunds and equal streak credit');
+ {
+ const returning=await fund('Penny','Nickel',null,Stakes.min),room=returning.id;
+ const resume=await call('NewBrowser','presence',{mode:'sol',login:login('NewBrowser','Penny')});
+ assert.equal(resume.own[0].recovered,true);
+ const recovered=await call('NewBrowser','status',{mode:'sol',room});
+ assert.equal(recovered.turn,undefined);assert.equal(recovered.turnKeys,undefined);
+ const msg=engine.call('rooms.show',{data:recovered});
+ assert.match(msg.body,/browser where you entered/);
+ assert(!msg.buttons.some(([action])=>action==='play'));
+ now+=41000;await atBat('Penny',room,0,1);await atBat('Nickel',room,0,0);
+ const winnerBoard=await call('NewBrowser','lobby');
+ assert.equal(winnerBoard.latest[0].settlement,'claim');
+ const page=engine.call('board.render',winnerBoard);
+ assert.match(page,/Winnings ready/);assert.match(page,/0[.]0194 SOL/);
+ assert.equal(engine.call('rooms.fight',{info:winnerBoard,dataset:{room}}).action,'open');
+ const original=balance('Penny');
+ assert((await collect('NewBrowser',{mode:'sol',room},'Penny')).paid);
+ assert.equal(balance('Penny'),original+Stakes.terms(Stakes.min).prize-10000);
+ assert.equal(rawBalance(returning.escrow),0);
+ assert(!(await call('NewBrowser','lobby')).latest[0].settlement);
+ console.log('PASS wallet recovery after browser change for V3 winner and refund, with signed LiteSVM payouts');
+ }
+ {
+ const a='Copper',b='Silver',mode='sol',stake=Stakes.min;
+ const room=(await call(a,'create',{mode,stake,login:login(a)})).id;
+ const guest=await call(b,'join',{mode,stake,room,login:login(b)});
+ const host=await call(a,'status',{mode,room});
+ const first=signEntry(host,a),second=signEntry(guest,b);
+ const before=[balance(a),balance(b),txCount];
+ const flags=row=>[row.signed,row.otherSigned,row.fundingRenewed];
+ const own=async id=>(await call(id,'lobby')).own.find(row=>row.id===room);
+ assert.deepEqual(flags(await call(a,'sign',first)),[true,false,false]);
+ assert.deepEqual(flags(await own(a)),[true,false,false]);
+ assert.deepEqual(flags(await own(b)),[false,true,false]);
+ const ready=await call(b,'preflight',{mode,room,blockhash:guest.fundingId});
+ assert.deepEqual(flags(ready),[false,true,false]);
+ // The second wallet was open long enough for its previously valid message to expire.
+ blockHeight=book().rooms[room].funding.hash.lastValidBlockHeight+1;
+ vm.expireBlockhash();
+ const fresh=await call(b,'sign',second);
+ assert.equal(fresh.phase,'sign');
+ assert.notEqual(fresh.fundingId,guest.fundingId);
+ assert.deepEqual(flags(fresh),[false,false,true]);
+ assert.deepEqual(flags(await own(a)),[false,false,true]);
+ assert.deepEqual(flags(await own(b)),[false,false,true]);
+ await assert.rejects(call(a,'sign',first),/Refresh before signing/);
+ await call(b,'sign',signEntry(fresh,b));
+ const retry=await call(a,'status',{mode,room});
+ assert.deepEqual(flags(retry),[false,true,true]);
+ assert.equal(retry.fundingId,fresh.fundingId);
+ assert.deepEqual([balance(a),balance(b),txCount],before);
+ assert.equal(rawBalance(host.escrow),0);
+ const confirm=await call(a,'sign',signEntry(retry,a));
+ assert.equal(confirm.phase,'confirm');assert.equal(confirm.fundingRenewed,undefined);
+ const playing=await call(b,'status',{mode,room});
+ assert.equal(playing.phase,'play');assert.equal(playing.otherSigned,undefined);
+ assert.equal(rawBalance(host.escrow),2*stake);
+ assert.deepEqual([balance(a),balance(b),txCount],[before[0]-stake-10000,before[1]-stake,before[2]+1]);
+ console.log('PASS expired wallet approval clears both signatures, fresh approvals fund exactly once and unlock play');
+ }
 })().catch(e=>{console.error(e);process.exitCode=1});

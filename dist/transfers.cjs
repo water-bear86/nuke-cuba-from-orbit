@@ -39,8 +39,20 @@ async function rpc(method,params){
   check(url.protocol==='https:','RPC must use HTTPS.',503);
   const res=await fetch(url,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:AbortSignal.timeout(6000)});
-  const json=await res.json();
-  check(res.ok&&json.result!=null,'Mainnet unavailable. Try again shortly.',503);
+  const json=await res.json().catch(e=>{
+    if(e?.name==='SyntaxError')return null;
+    throw e;
+  });
+  if(!res.ok||json?.result==null){
+    // RPC errors can contain the wire, account addresses and program logs.
+    // Retain only a fixed category, never response text or the endpoint.
+    const error=json?.error;
+    const rpcKind=res.status===429?'rate-limit':!res.ok?'http':
+      error?.data?.err==='BlockhashNotFound'?'blockhash':
+      error?.code===-32002?'preflight':error?.code===-32003?'signature':
+      error?.code===-32005?'node-behind':error?'rpc':'invalid-response';
+    throw Object.assign(Error('Mainnet unavailable. Try again shortly.'),{status:503,rpcKind});
+  }
   return json.result;
 }
 const FEE_ADDRESS='7kr6QQYM4aTQNindD5XwEGYpUS3cv5UyUx22ReYen9Q';
@@ -124,9 +136,9 @@ function signature(expected,wire,who){
   check(typeof wire==='string'&&wire.length<=1644,'Invalid transaction.');
   let tx;
   try{tx=getTransactionDecoder().decode(Buffer.from(wire,'base64'))}catch{check(false,'Malformed transaction.')}
-  check(Buffer.from(tx.messageBytes).equals(Buffer.from(expected.messageBytes)),'Wrong escrow transaction.',403);
+  check(Buffer.from(tx.messageBytes).equals(Buffer.from(expected.messageBytes)),'Wrong escrow transaction. The signed message changed. Refresh and check your wallet fee settings.',403);
   const sig=tx.signatures[who];
-  check(sig&&verify(null,expected.messageBytes,walletKey(who),sig),'Wrong signer.',403);
+  check(sig&&verify(null,expected.messageBytes,walletKey(who),sig),'Wrong signer. Switch to the wallet that entered this match.',403);
   return sig;
 }
 function escrow(request=rpc,key,house,program){
@@ -215,16 +227,27 @@ function escrow(request=rpc,key,house,program){
     delete r.offers;
   }
   async function advance(tx){
-    await mainnet(request);
-    const status=async()=>(await request('getSignatureStatuses',[[tx.sig],{searchTransactionHistory:true}])).value[0];
-    const state=await status();
-    if(state)return state.confirmationStatus==='finalized'?(state.err?'failed':'paid'):'pending';
-    if(await height()>tx.hash.lastValidBlockHeight){
-      if(await status())return 'pending';
-      return 'failed';
+    let stage='network';
+    try{
+      await mainnet(request);
+      const status=async()=>{
+        stage='status';
+        return (await request('getSignatureStatuses',[[tx.sig],{searchTransactionHistory:true}])).value[0];
+      };
+      const state=await status();
+      if(state)return state.confirmationStatus==='finalized'?(state.err?'failed':'paid'):'pending';
+      stage='height';
+      if(await height()>tx.hash.lastValidBlockHeight){
+        if(await status())return 'pending';
+        return 'failed';
+      }
+      stage='send';
+      await request('sendTransaction',[tx.wire,{encoding:'base64',preflightCommitment:'confirmed',maxRetries:3}]);
+      return 'pending';
+    }catch(e){
+      const kind=['TimeoutError','AbortError'].includes(e?.name)?'timeout':e?.rpcKind;
+      throw Object.assign(Error('Mainnet settlement deferred.'),{status:503,stage,kind});
     }
-    await request('sendTransaction',[tx.wire,{encoding:'base64',preflightCommitment:'confirmed',maxRetries:3}]);
-    return 'pending';
   }
   return {referee,program,house,ready,lobbyReady,checkFunds,latest,height,prepare,authorize,advance,offer,claim,entry:r=>encode(deposit(r))};
 }

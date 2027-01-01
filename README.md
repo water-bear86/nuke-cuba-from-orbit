@@ -72,6 +72,10 @@ Entry starts at 0.01 SOL. **Find match** pairs you with the oldest available pla
 
 The server checks the host’s Mainnet balance before listing an offer and checks both wallets at acceptance and before funding. Each wallet must cover the stake, a potential claim fee and the rent reserve. Hosts also need the entry network fee. A balance check does not lock funds. Both players must sign to fund the escrow.
 
+Use the [live Battleboard](https://www.nukecubafromorbit.com/?pvp=board) for SOL matches. Check the handle and wallet above the hill. If you left the room, choose **Sign entry** beside your existing match. Each player can see who has signed. The transaction can expire before the match closes. When that happens both players must approve the replacement. The game never retries a wallet prompt on its own after a rejection.
+
+If you lose the browser session after funding, sign in with the original wallet. Open **Your escrow** for a pending payout, a claim or an eligible refund. Recovery also works below the minimum entry balance. You still need enough SOL for a network fee to claim or refund. Playing requires the original browser’s turn key.
+
 ### Ranked results and payouts
 
 | Example at 1 SOL each | SOL | Share of both entries |

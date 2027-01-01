@@ -93,6 +93,7 @@ fn streak(n: &Value) -> String {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Group {
+    Settlement,
     Own,
     Incoming,
     Public,
@@ -118,7 +119,7 @@ impl Board {
 
     fn offer(&self, r: &Value, group: Group) -> String {
         let id = text(&r["id"]);
-        let mine = group == Group::Own;
+        let mine = matches!(group, Group::Own | Group::Settlement);
         let invite = group == Group::Incoming;
         let bid = r["bid"] == true;
         let host = text(&r["names"][0]);
@@ -140,9 +141,26 @@ impl Board {
             host
         };
         let phase = text(&r["phase"]);
-        let amount = format!("{} SOL", rules::format(count(&r["terms"]["entry"])));
-        let subtitle = if mine {
+        let settlement = text(&r["settlement"]);
+        let amount_key = if settlement == "claim" {
+            "prize"
+        } else {
+            "entry"
+        };
+        let amount = format!("{} SOL", rules::format(count(&r["terms"][amount_key])));
+        let subtitle = if group == Group::Settlement {
+            match settlement {
+                "refund" => "Refund ready",
+                "claim" => "Winnings ready",
+                _ => "Confirming",
+            }
+            .into()
+        } else if mine {
             match phase {
+                "sign" if r["signed"] == true => "Waiting for rival",
+                "sign" if r["fundingRenewed"] == true => "Sign again",
+                "sign" if r["otherSigned"] == true => "Rival signed",
+                "sign" if r["signed"] == false => "Matched",
                 "sign" => "Sign entry",
                 "confirm" => "Confirming",
                 "play" => "In play",
@@ -154,7 +172,9 @@ impl Board {
         } else {
             streak(&r["streak"])
         };
-        let mut controls = if mine {
+        let mut controls = if group == Group::Own && phase == "sign" && r["signed"] == false {
+            button("room", id, "Sign entry", &format!("{name} at {amount}"))
+        } else if mine {
             button("room", id, "View", name)
         } else if !self.enabled {
             "Closed".into()
@@ -216,6 +236,7 @@ impl Board {
             return;
         }
         let (title, class) = match group {
+            Group::Settlement => ("Your escrow", "bbSettlements"),
             Group::Own => ("Your match", "bbMine"),
             Group::Incoming => ("Incoming", "bbInbox"),
             Group::Public => ("Open duels", "bbPublic"),
@@ -239,7 +260,7 @@ impl Board {
     }
 
     fn controls(&self, html: &mut String, session: &Value) {
-        if !self.enabled {
+        if !self.enabled && !session.is_object() {
             html.push_str(r#"<div class="nameSlot"></div>"#);
             return;
         }
@@ -258,7 +279,7 @@ impl Board {
         } else {
             html.push_str(r#"<div class="nameSlot"></div><select id="boardWallet" aria-label="Solana wallet" hidden></select><button type="button" id="quickConnect">Connect wallet</button></div><select id="boardAccount" aria-label="Player account" hidden></select><small id="accountHelp" hidden></small>"#);
         }
-        if !self.busy {
+        if self.enabled && !self.busy {
             html.push_str(r#"<div class="bbChallenge"><button type="button" id="quickPost">Find match</button><button type="button" id="createLink">Create link</button></div>"#);
         }
         html.push_str(r#"<div id="boardStatus" role="status"></div></div>"#);
@@ -268,6 +289,12 @@ impl Board {
 fn render(info: &Value) -> String {
     let now = count(&info["time"]);
     let own = unique(rows(&info["own"]).iter(), None);
+    let settlements = unique(
+        rows(&info["latest"])
+            .iter()
+            .filter(|r| matches!(text(&r["settlement"]), "claim" | "refund" | "pending")),
+        None,
+    );
     let mut rivals = unique(rows(&info["rivals"]).iter(), None);
     let incoming = unique(
         rows(&info["incoming"]).iter().chain(rows(&info["bids"])),
@@ -279,7 +306,7 @@ fn render(info: &Value) -> String {
         .filter(|v| rules::valid(*v))
         .unwrap_or(rules::DEFAULT);
     let board = Board {
-        enabled: info["enabled"] == true,
+        enabled: info["enabled"] == true && info["session"]["recoveryOnly"] != true,
         busy: !own.is_empty(),
         now,
         stake,
@@ -308,11 +335,17 @@ fn render(info: &Value) -> String {
     let mut html = String::new();
     board.controls(&mut html, &info["session"]);
     write!(html, r#"<section class="battleboard" aria-label="Battleboard"><div class="bbTop"><h3>Battleboard</h3><span class="bbOnline">{online}</span></div>"#).unwrap();
+    board.section(&mut html, Group::Settlement, &settlements);
     board.section(&mut html, Group::Own, &own);
     board.section(&mut html, Group::Incoming, &incoming);
     board.section(&mut html, Group::Public, &open);
     board.section(&mut html, Group::Rivals, &rivals);
-    if own.is_empty() && incoming.is_empty() && open.is_empty() && rivals.is_empty() {
+    if settlements.is_empty()
+        && own.is_empty()
+        && incoming.is_empty()
+        && open.is_empty()
+        && rivals.is_empty()
+    {
         let prompt = if board.enabled {
             "No open duels yet."
         } else {

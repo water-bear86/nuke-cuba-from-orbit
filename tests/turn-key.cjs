@@ -41,6 +41,15 @@ function deposit(memo,program=memoProgram){
   assert.deepEqual(wire,before);
   const guestRoom={...room,seat:1};
   TurnKey.review(wire,guestRoom,guestRoom,b.publicKey);
+  for(const seat of [0,1]){
+    const signed=wire.slice();
+    signed.fill(1,1+seat*64,1+(seat+1)*64);
+    TurnKey.checkApproval(wire,signed,seat);
+    assert.throws(()=>TurnKey.checkApproval(wire,signed,1-seat),/Missing entry signature/);
+    signed[130]^=1;
+    assert.throws(()=>TurnKey.checkApproval(wire,signed,seat),/wallet changed/);
+    assert.throws(()=>TurnKey.checkApproval(wire,wire.slice(0,-1),seat),/wallet changed/);
+  }
   assert.throws(()=>TurnKey.review(wire,room,room,b.publicKey));
   assert.throws(()=>TurnKey.review(wire,room,{...room,turnKeys:turnKeys.slice().reverse()},a.publicKey));
   for(const bad of [wire.slice(1),wire.slice(0,-1),deposit(memo,key(5)),deposit(memo+'!'),

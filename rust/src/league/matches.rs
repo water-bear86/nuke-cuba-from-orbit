@@ -241,7 +241,10 @@ fn apply_inner(book: &mut V, a: &V, now: u64) -> Outcome {
                     &a["uid"],
                     Some((string(&a["verified"]), &player)),
                 );
-                return Ok(json!({"effect":"presence","wallet":a["verified"],"stake":rules::MIN}));
+                return Ok(
+                    json!({"effect":"presence","sessionId":id,"wallet":a["verified"],"stake":rules::MIN,
+                    "recoverable":board::recoverable(book, &a["verified"])}),
+                );
             }
             return Ok(json!({}));
         }
@@ -263,7 +266,10 @@ fn apply_inner(book: &mut V, a: &V, now: u64) -> Outcome {
         404,
         "Challenge not found.",
     )?;
-    let index = seat(r, id);
+    let index = match action {
+        "status" | "prepareClaim" | "claim" => board::settlement_seat(book, r, id),
+        _ => seat(r, id),
+    };
     require(
         r["target"].is_null() || index.is_some() || &r["target"]["owner"] == id,
         403,
@@ -430,10 +436,16 @@ pub(super) fn after_sign(mut a: V) -> Outcome {
     let mut room = a["room"].take();
     let now = number(&a["now"]);
     if !a["hash"].is_null() {
+        // A replacement blockhash invalidates both players' signatures.
+        let renewed = room["funding"]["hash"]["blockhash"].is_string();
         room["funding"] = json!({"hash":a["hash"],"sigs":[null,null],"checkAt":now+50_000});
+        if renewed {
+            room["funding"]["renewed"] = true.into();
+        }
     } else if a["checked"] == true {
         room["funding"]["checkAt"] = (now + 10_000).into();
     } else if !room["funding"]["wire"].is_null() {
+        remove(&mut room["funding"], "renewed");
         room["phase"] = "confirm".into();
     }
     Ok(room)
@@ -489,8 +501,17 @@ pub(super) fn view(a: &V) -> Outcome {
     let r = &book["rooms"][string(&a["room"])];
     require(!r.is_null(), 404, "Challenge not found.")?;
     let now = number(&book["at"]);
-    let mut data = rounds::summary(r, &a["id"], now)?;
-    let seat = seat(r, &a["id"]);
+    let original = seat(r, &a["id"]);
+    let seat = board::settlement_seat(book, r, &a["id"]);
+    let mut data = if original != seat {
+        // A recovered browser has no authority over live pitches.
+        let mut view = rounds::summary(r, &V::Null, now)?;
+        view["seat"] = json!(seat);
+        view["recovered"] = true.into();
+        view
+    } else {
+        rounds::summary(r, &a["id"], now)?
+    };
     let funding = &r["funding"];
     let signed = seat.is_some_and(|i| !funding["sigs"][i].is_null());
     let refundable = !r["deposit"].is_null()
@@ -520,6 +541,7 @@ pub(super) fn view(a: &V) -> Outcome {
     data["direct"] = (!r["target"].is_null()).into();
     data["queued"] = (r["queued"] == true).into();
     data["signed"] = signed.into();
+    board::signing_status(&mut data, r, original);
     data["claimPending"] = (!r["payout"].is_null()).into();
     data["canRefund"] = refundable.into();
     if a["body"]["action"] == "swing" {
@@ -531,4 +553,50 @@ pub(super) fn view(a: &V) -> Outcome {
         }
     }
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signing_progress_is_private_and_resets_on_expiry() {
+        let mut book = board::empty();
+        let room = json!({"id":"game","mode":"sol","phase":"sign","stake":rules::MIN,
+            "players":[{"id":"a","wallet":"alice"},{"id":"b","wallet":"bob"}]});
+        let progress = |book: &V, id: &str, signed: bool, other: bool, renewed: bool| {
+            let room = view(&json!({"book":book,"room":"game","id":id})).unwrap();
+            let lobby = board::lobby(book, &json!(id));
+            for row in [&room, &lobby["own"][0]] {
+                assert_eq!(row["signed"], signed);
+                assert_eq!(row["otherSigned"], other);
+                assert_eq!(row["fundingRenewed"], renewed);
+                assert!(!row.to_string().contains("private-signature"));
+            }
+        };
+        book["rooms"]["game"] =
+            after_sign(json!({"room":room,"hash":{"blockhash":"one"}})).unwrap();
+        book["rooms"]["game"]["funding"]["sigs"][0] = "private-signature".into();
+        progress(&book, "a", true, false, false);
+        progress(&book, "b", false, true, false);
+        let spectator = view(&json!({"book":book,"room":"game","id":"c"})).unwrap();
+        assert!(spectator.get("otherSigned").is_none());
+        assert!(spectator.get("fundingRenewed").is_none());
+        assert_eq!(board::lobby(&book, &json!("c"))["own"], json!([]));
+
+        let room = &mut book["rooms"]["game"];
+        *room = after_sign(json!({"room":room,"hash":{"blockhash":"two"}})).unwrap();
+        *room = after_sign(json!({"room":room,"checked":true})).unwrap();
+        progress(&book, "a", false, false, true);
+        progress(&book, "b", false, false, true);
+        let room = &mut book["rooms"]["game"];
+        room["funding"]["sigs"] = json!(["a", "b"]);
+        room["funding"]["wire"] = "transaction".into();
+        *room = after_sign(json!({"room":room})).unwrap();
+        assert_eq!(room["phase"], "confirm");
+        assert!(room["funding"].get("renewed").is_none());
+        let confirmed = board::lobby(&book, &json!("a"));
+        assert!(confirmed["own"][0].get("fundingRenewed").is_none());
+        assert!(confirmed["own"][0].get("otherSigned").is_none());
+    }
 }

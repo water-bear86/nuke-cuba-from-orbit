@@ -42,7 +42,7 @@ function server(){
 async function queue(scenario){
   const {window:w}=new JSDOM(read('index.html'),{url:'https://example.org/',runScripts:'outside-only',pretendToBeVisual:true});
   const {balances,api}=server(),listeners=new Set(),signed=[],calls=[];
-  let accounts=scenario==='multi'?[fee,player]:[fee],approvals=0;
+  let accounts=scenario==='multi'?[fee,player]:scenario==='identity'?[player]:[fee],approvals=0;
   const wallet={name:'Local wallet',chains,get accounts(){return accounts},features:{
     'standard:connect':{connect:async()=>({accounts})},
     'standard:events':{on(event,listener){assert.equal(event,'change');listeners.add(listener);return ()=>listeners.delete(listener)}},
@@ -57,7 +57,7 @@ async function queue(scenario){
   w.TextEncoder=TextEncoder;
   Object.defineProperty(w,'crypto',{value:require('node:crypto').webcrypto});
   w.indexedDB=require('./turn-key-storage.cjs')();
-  if(scenario==='multi')w.addEventListener('wallet-standard:app-ready',event=>event.detail.register(wallet));
+  if(scenario==='multi'||scenario==='identity')w.addEventListener('wallet-standard:app-ready',event=>event.detail.register(wallet));
   if(scenario==='hill')w.addEventListener('wallet-standard:app-ready',event=>{
     const second={...wallet,name:'Player wallet',accounts:[fee,player]};
     event.detail.register(wallet,second);
@@ -103,6 +103,7 @@ async function queue(scenario){
   try{
     lobby.open();await pending;
     assert(lobby.info.enabled,card.textContent);
+    assert.equal(get('#pvpIdentity strong').textContent,'Signed out');
     assert.equal(get('.pickGrid [aria-pressed="true"]').dataset.stake,'10000000','Default to the minimum funded entry');
     if(scenario==='absent'){
       await click('#quickConnect');
@@ -110,16 +111,83 @@ async function queue(scenario){
       assert.deepEqual(calls,['lobby']);return;
     }
     assert.equal(lobby.info.feeWallet,FEE_ADDRESS);
+    if(scenario==='identity'){
+      get('.nameSlot input').value='Slugger_42';
+      await click('[data-stake="1000000000"]');
+      await click('#quickPost');
+      assert.match(get('#boardStatus').textContent,/Insufficient SOL/);
+      assert.equal(get('#pvpIdentity strong').textContent,'Signed in · @Slugger_42');
+      assert.equal(get('#pvpIdentity code').textContent,player.address);
+      assert.equal(get('#pvpIdentity span').textContent,wallet.name);
+      assert(get('#quickDisconnect'));assert(!card.querySelector('#quickConnect'));
+      let copied;
+      w.navigator.clipboard={writeText:async address=>{copied=address}};
+      await click('#pvpIdentity button');
+      assert.equal(copied,player.address);
+      assert.match(get('#boardStatus').textContent,/Insufficient SOL/);
+      const switchAccount=next=>{
+        accounts=next;
+        for(const notify of [...listeners])notify({accounts});
+      };
+      const other=address();
+      wallet.name='<img src="x">';
+      switchAccount([{address:other,chains}]);
+      assert(!card.querySelector('#pvpIdentity img'));
+      assert.equal(get('#pvpIdentity code').textContent,player.address);
+      assert.equal(get('#pvpIdentity').dataset.state,'mismatch');
+      assert(get('#pvpIdentity small').textContent.includes(other));
+      await click('#quickPost');
+      assert.match(get('#boardStatus').textContent,/Wallet changed/);
+      assert.deepEqual(calls,['lobby','presence','create']);
+      switchAccount([]);
+      assert.match(get('#pvpIdentity small').textContent,/Reconnect/);
+      switchAccount([player]);
+      assert.equal(get('#pvpIdentity').dataset.state,'signed-in');
+      const invite={id:'a'.repeat(24),mode:'sol',seat:-1,players:[{name:'Rival',wallet:other}],
+        terms:w.Orbital.call('rules.terms',10_000_000)};
+      lobby.configure(invite);
+      assert.equal(get('#pvpIdentity code').textContent,player.address);
+      lobby.room({...invite,seat:0,phase:'open'});
+      assert.match(get('#pvpIdentity small').textContent,/This match uses/);
+      assert(get('#pvpIdentity small').textContent.includes(other));
+      lobby.board();
+      await api({action:'offline',mode:'sol'},tag(lobby.token));
+      await click('#quickPost');
+      assert.equal(get('#pvpIdentity strong').textContent,'Signed out');
+      assert(get('#quickConnect'));assert.match(get('#boardStatus').textContent,/Sign in/);
+      assert.deepEqual(signed,[player.address]);assert.equal(approvals,0);
+      lobby.info.session={wallet:player.address,name:'Old',until:Date.now()-1000};
+      lobby.board();assert.equal(get('#pvpIdentity strong').textContent,'Signed out');
+      const snapshot={...lobby.info,me:null,
+        session:{wallet:player.address,name:'Recovered',until:Date.now()+10000,recoveryOnly:true}};
+      lobby.request=async action=>{
+        calls.push(action);
+        if(action==='offline')return {...snapshot,session:null};
+        assert.equal(action,'lobby');return snapshot;
+      };
+      lobby.open();await pending;
+      assert.match(get('#pvpIdentity').textContent,/Recovery only/);
+      assert.equal(calls.at(-1),'lobby');
+      await lobby.refreshBoard();
+      assert.equal(calls.at(-1),'lobby');
+      await click('#quickDisconnect');
+      assert.equal(get('#pvpIdentity strong').textContent,'Signed out');
+      assert.equal(calls.at(-1),'offline');
+      return;
+    }
     if(scenario==='hill'){
       assert(!get('#boardWallet').hidden);
       assert(get('#boardAccount option').disabled,'Fee account cannot sign');
       choose('#boardWallet','1');
       assert.equal(get('#boardAccount').value,player.address,'Auto-select the first eligible player');
+      assert.equal(get('#pvpIdentity span').textContent,'Player wallet');
+      assert.equal(get('#pvpIdentity code').textContent,player.address);
       await click('#quickConnect');
       await click('[data-stake="custom"]');
       const stake=get('.customSize input');
       stake.value='0.1234';stake.dispatchEvent(new w.Event('input',{bubbles:true}));
       await click('#createLink');
+      assert.equal(get('#pvpIdentity code').textContent,player.address);
       assert.deepEqual(signed,[player.address]);
       assert.deepEqual(calls,['lobby','presence','create']);
       assert.equal(approvals,0);
@@ -238,7 +306,48 @@ async function queue(scenario){
     assert.deepEqual((await api({action:'lobby'},tag('spectator'))).open,[]);
   }finally{lobby.hide();w.close()}
 }
+async function settlement(){
+  const {window:w}=new JSDOM(read('index.html'),{url:'https://example.org/',runScripts:'outside-only',pretendToBeVisual:true});
+  w.Orbital=require('../dist/orbital.js');w.TextEncoder=TextEncoder;w.eval(source);
+  const lobby=new w.Lobby(()=>{},()=>{throw Error('Unexpected game start')});
+  const room={id:'e'.repeat(24),seat:0,mode:'sol',phase:'final',winner:0,recovered:true,round:1,
+    terms:w.Orbital.call('rules.terms',10_000_000),payment:'deposit',escrow:'escrow',canRefund:false,
+    refundAt:Date.now()+3600000,players:[{wallet:player.address,name:'Slugger_42'},{wallet:address(),name:'Rival'}]};
+  lobby.info={network:'solana:mainnet',session:{name:'Slugger_42',wallet:player.address,until:Date.now()+3600000}};
+  let prompts=0,submitted=0,offer;
+  lobby.wallets=()=>[{name:'Local',accounts:[player],features:{'solana:signTransaction':{
+    signTransaction:async({account})=>{prompts++;assert.equal(account.address,player.address);return [{signedTransaction:Uint8Array.of(1,2)}]}
+  }}}];
+  lobby.request=async action=>{
+    if(action==='prepareClaim')return offer;
+    if(action==='claim'){submitted++;return {...offer,claimPending:true}}
+    throw Error('Unexpected action '+action);
+  };
+  try{
+    const active={...room,phase:'play',winner:null,turn:{index:0}};
+    await lobby.next(active);
+    assert(!lobby.card.textContent.includes('Next pitch'));
+    for(const patch of [{mode:'free'},{id:'b'.repeat(24)},{winner:1},{seat:1},{payment:'changed'},{claimOp:3},
+        {escrow:'changed'},{canRefund:true},{refundAt:Date.now()-1000},{paid:'paid'},{claimPending:true},
+        {terms:{...room.terms,entry:50_000_000}},{terms:{...room.terms,prize:1}},
+        ...[0,1].map(index=>({players:room.players.map((p,i)=>i===index?{...p,wallet:address()}:p)}))]){
+      offer={...room,claim:'AQID',...patch};
+      await assert.rejects(lobby.sign(room,lobby.version,true),/Settlement changed/);
+    }
+    assert.equal(prompts,0);
+    offer={...room,claim:'AQID',claimOp:1};
+    lobby.room(room);await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(prompts,1);assert.equal(submitted,1);
+    const refund={...room,canRefund:true,winner:1,refundAt:Date.now()-1000};
+    offer={...refund,claim:'AQID',claimOp:3};
+    lobby.room(refund);
+    assert.equal(prompts,1,'Refunds always require an explicit click');
+    await lobby.sign(refund,lobby.version,true);
+    assert.equal(prompts,2);assert.equal(submitted,2);
+  }finally{lobby.hide();w.close()}
+}
 (async()=>{
-  await queue('absent');await queue('multi');await queue('switch');await queue('hill');
-  console.log('PASS no wallet, account selection, account changes, signed handle edits, fee-wallet exclusion, balance checks, public queue, unlisted custom-stake links and KOTH wallet switching');
+  await queue('absent');await queue('multi');await queue('switch');await queue('hill');await queue('identity');
+  await settlement();
+  console.log('PASS account selection, signed handle edits, fee-wallet exclusion, public queue, unlisted links, account changes, expired sessions and recovered escrow settlement');
 })().catch(e=>{console.error(e);process.exitCode=1});

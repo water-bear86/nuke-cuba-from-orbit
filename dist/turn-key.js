@@ -121,6 +121,16 @@ const TurnKey=(()=>{
     }
     check(memos===1&&pos===wire.length);
   }
-  return Object.freeze({open,review});
+  // review() has already verified the two-slot legacy transaction. The
+  // wallet may fill its slot, but both players must sign identical messages.
+  function checkApproval(original,signed,seat){
+    const start=1+2*64;
+    if(![0,1].includes(seat)||!signed||signed.length!==original.length||
+        signed[0]!==2||!original.subarray(start).every((v,i)=>signed[start+i]===v))
+      throw Error('Your wallet changed the entry transaction. Both players must sign the same transaction. Check your wallet fee settings.');
+    if(!signed.subarray(1+seat*64,1+(seat+1)*64).some(Boolean))
+      throw Error('Missing entry signature. Switch to the wallet that joined this match.');
+  }
+  return Object.freeze({open,review,checkApproval});
 })();
 if(typeof module!=='undefined')module.exports=TurnKey;

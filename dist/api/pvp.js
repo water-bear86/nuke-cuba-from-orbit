@@ -44,11 +44,24 @@ module.exports=async function pvp(req,res){
     if(body.action==='trophyStatus')return res.status(200).json(await proofs.refresh(body.digest));
     res.status(200).json(await proofs.present(await run(body,id)));
   }catch(e){
+    // The request can contain wallet proofs or a signed wire. Only log
+    // known operation names and fixed categories, never raw error text.
+    const action=req.body?.action;
+    if(req.body?.mode==='sol'&&['presence','create','challenge','join','bid','preflight','sign','prepareClaim','claim'].includes(action)){
+      const reason=e.code==='PVP_BUSY'?'contention':
+        e.message?.startsWith('Wrong signer')?'signer':
+        e.message?.startsWith('Wrong escrow')?'message':
+        e.message?.startsWith('Refresh before signing')?'expired-approval':
+        e.message?.startsWith('Insufficient SOL')?'balance':
+        e.message?.startsWith('Opponent no longer')?'opponent-balance':
+        e.rpcKind?'mainnet':'request';
+      console.warn('PvP entry or payout',action,Number.isInteger(e.status)?e.status:503,reason);
+    }
     if(e.code==='PVP_BUSY'){
       res.setHeader('Retry-After','1');
       return res.status(409).json({error:e.message,code:'PVP_BUSY'});
     }
-    if(!e.status)console.error('PvP request failed',e.name,e.code||'');
+    if(!e.status)console.error('PvP request failed');
     res.status(e.status||503).json({error:e.status?e.message:'Server busy. Please retry.'});
   }
 };

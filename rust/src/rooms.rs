@@ -29,6 +29,7 @@ fn seat(d: &V) -> Option<usize> {
 }
 fn valid_intent(data: &V, intent: &V) -> bool {
     data["mode"] == "sol"
+        && data["recovered"] != true
         && data["id"].is_string()
         && data["id"] == intent["id"]
         && rules::valid(n(&intent["stake"]))
@@ -41,12 +42,16 @@ fn changed(previous: &V, d: &V) -> bool {
         "id",
         "mode",
         "seat",
+        "recovered",
         "phase",
         "round",
         "winner",
         "paid",
         "players",
         "signed",
+        "otherSigned",
+        "fundingRenewed",
+        "settlementStatus",
         "fundingId",
         "canRefund",
         "refunded",
@@ -75,7 +80,7 @@ fn route(x: &V) -> V {
     if (x["status"] == true || !x["previous"].is_null()) && configure(d) {
         return json!("configure");
     }
-    if x["hidden"] != true {
+    if x["hidden"] != true && d["recovered"] != true {
         if valid_intent(d, &x["intent"])
             && x["intent"]["approved"] == true
             && d["phase"] == "play"
@@ -170,6 +175,18 @@ fn room(x: &V) -> V {
         let p = &players[i];
         let value = if p.is_null() {
             "Waiting".to_owned()
+        } else if signing {
+            let field = if seat == Some(i) {
+                "signed"
+            } else {
+                "otherSigned"
+            };
+            if d[field] == true {
+                "Signed"
+            } else {
+                "Unsigned"
+            }
+            .to_owned()
         } else if !p["score"].is_null() {
             format!("{} FT", n(&p["score"]["feet"]))
         } else if open {
@@ -201,6 +218,7 @@ fn room(x: &V) -> V {
     let mut end = &V::Null;
     let mut poll = true;
     let mut target = V::Null;
+    let retrying = d["settlementStatus"] == "retrying";
     if refund {
         if let Some(i) = winner {
             write!(
@@ -215,7 +233,11 @@ fn room(x: &V) -> V {
             body.push_str(&receipt(&d["refunded"]));
             poll = false;
         } else if d["claimPending"] == true {
-            body.push_str("<p>Confirming refund…</p>");
+            body.push_str(if retrying {
+                "<p>Retrying the signed refund. No need to sign again.</p>"
+            } else {
+                "<p>Confirming refund…</p>"
+            });
         } else if seat.is_some() {
             body.push_str(r#"<p class="note">You pay the network fee for both refunds.</p>"#);
             button("claim", "Refund both", "play");
@@ -244,7 +266,11 @@ fn room(x: &V) -> V {
             if present(&d["paid"]) {
                 body.push_str(&receipt(&d["paid"]));
             } else if d["claimPending"] == true {
-                body.push_str("<p>Confirming on Mainnet…</p>");
+                body.push_str(if retrying {
+                    "<p>Retrying the signed claim. No need to sign again.</p>"
+                } else {
+                    "<p>Confirming on Mainnet…</p>"
+                });
             } else if winner == seat {
                 body.push_str(r#"<p class="note">Sign to collect. You pay the network fee.</p>"#);
                 button("claim", &format!("Claim {prize} SOL"), "play");
@@ -259,16 +285,29 @@ fn room(x: &V) -> V {
         body.push_str("<p>Entry closed. No duel funded.</p>");
         poll = false;
     } else if signing {
-        body.push_str("<p>One escrow locks both entries. The host pays the entry network fee. The server calls the winner, who signs and pays the claim network fee.</p>");
+        if d["fundingRenewed"] == true {
+            body.push_str("<p><strong>Previous approval expired.</strong> Both players need to sign the new transaction.</p>");
+        }
+        body.push_str("<p>No SOL deposited yet. Both players sign one transaction. The host pays the entry network fee. The server calls the winner, who pays the claim network fee.</p>");
         body.push_str(&details(terms));
         if d["signed"] == true {
-            body.push_str("<p>Signed. Waiting for the other player…</p>");
+            body.push_str("<p>Signed. Waiting for the other player.</p>");
         } else {
+            if x["hidden"] == true {
+                body.push_str("<p>Return to this tab and tap Approve to sign your entry.</p>");
+            }
             button("approve", &format!("Approve {entry} SOL"), "play");
         }
         end = &d["expires"];
     } else if phase == "confirm" {
-        body.push_str("<p>Confirming both entries on Mainnet…</p>");
+        body.push_str(if retrying {
+            "<p>Both players signed. Retrying the deposit on Mainnet. No need to sign again.</p>"
+        } else {
+            "<p>Confirming both entries on Mainnet…</p>"
+        });
+    } else if d["recovered"] == true && phase == "play" {
+        body.push_str("<p>Entry confirmed. Play in the browser where you entered. You can claim or refund here when eligible.</p>");
+        end = &d["deadline"];
     } else if seat.is_some() && (!d["seed"].is_null() || !d["turn"].is_null()) {
         if extra {
             body.push_str("<p>One pitch each. Play until someone wins.</p>");
@@ -316,9 +355,13 @@ fn room(x: &V) -> V {
         body.push_str("<p>Waiting for the other player…</p>");
         end = &d["deadline"];
     }
+    if sol && seat.is_some() && present(&d["payment"]) {
+        write!(body, r#"<p class="note"><a target="_blank" rel="noopener" href="https://explorer.solana.com/tx/{}">View confirmed deposit ↗</a></p>"#, text(&d["payment"])).unwrap();
+    }
     if sol
         && seat.is_some()
         && present(&d["escrow"])
+        && present(&d["payment"])
         && phase != "closed"
         && !present(&d["paid"])
         && !present(&d["refunded"])
@@ -334,8 +377,13 @@ fn room(x: &V) -> V {
         }
         body.push_str("</p>");
     }
+    if sol && open && seat.is_some() {
+        body.push_str(r#"<p class="note">No SOL deposited. Both players must join and sign.</p>"#);
+    }
     if !end.is_null() {
-        let label = if d["deadline"].is_null() {
+        let label = if signing {
+            "Match closes in"
+        } else if d["deadline"].is_null() {
             "Offer expires in"
         } else {
             "Reply within"

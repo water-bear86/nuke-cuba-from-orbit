@@ -25,18 +25,41 @@ function league(store,bank,clock){
   // may be retried until the network returns a final status.
   async function drain(book,only){
     const work=Object.values(book.rooms).filter(r=>(r.phase==='confirm'||r.payout)&&(!only||only===r.id));
-    for(const room of work.slice(0,8)){
+    // Rotate the cron page so unresolved signatures cannot starve later
+    // matches. A player checking one specific room still gets it immediately.
+    const start=work.length>8?Math.floor(clock()/60000)*8%work.length:0;
+    const batch=work.slice(start).concat(work.slice(0,start)).slice(0,8);
+    // Resolve RPCs together, then commit each result against its original
+    // signature in order. No broadcast happens inside a retried write.
+    const checks=await Promise.allSettled(batch.map(async r=>bank.advance(r.payout||r.funding)));
+    let settlementStatus;
+    for(const [index,room] of batch.entries()){
+      const result=checks[index];
       try{
         const tx=room.payout||room.funding;
-        const status=await bank.advance(tx);
-        if(status==='pending')continue;
+        if(result.status==='rejected')throw result.reason;
+        const status=result.value;
+        if(status==='pending'){
+          if(only)settlementStatus='confirming';
+          continue;
+        }
         book=await store.update(BOOK,current=>call('league.advance',{
           book:current,bank:config,room:room.id,payout:!!room.payout,tx,status,
           now:clock(),seed:room.scoring===3&&!room.payout?turns.roundSeed(room,0):seed(),uid:token(12)
         }));
-      }catch(e){console.error('Mainnet settlement pending',e.name)}
+      }catch(e){
+        // Only allow fixed labels into logs. Neither a transport failure nor
+        // a failed storage write proves that this transaction failed on chain.
+        const operation=!room.payout?'funding':room.payout.op===3?'refund':'payout';
+        const stage=result.status==='fulfilled'?'commit':
+          ['network','status','height','send'].includes(e?.stage)?e.stage:'rpc';
+        const kind=['timeout','rate-limit','http','blockhash','preflight','signature','node-behind','rpc','invalid-response']
+          .includes(e?.kind)?e.kind:'unavailable';
+        console.error('Mainnet settlement pending',operation,stage,kind);
+        if(only)settlementStatus='retrying';
+      }
     }
-    return book;
+    return {book,settlementStatus};
   }
 
   // The caller may see their own wallet's shortfall, never another player's.
@@ -59,7 +82,16 @@ function league(store,bank,clock){
     switch(effect){
       case 'presence':
         checkPlayerWallet(plan.wallet,bank);
-        await bank.checkFunds(plan.wallet,plan.stake,false);
+        try{await bank.checkFunds(plan.wallet,plan.stake,false)}
+        catch(e){
+          // A verified player may already have deposited their last entry.
+          // Recovery never advertises the player or waives a new entry check.
+          if(!plan.recoverable||e.status!==409||!/^Insufficient SOL\b/.test(e.message))throw e;
+          const session=book.sessions[plan.sessionId];
+          if(!session||session.wallet!==plan.wallet)throw e;
+          session.recoveryOnly=true;
+          delete book.online[plan.sessionId];
+        }
         break;
       case 'host':{
         const host=room.players[0].wallet;
@@ -93,7 +125,7 @@ function league(store,bank,clock){
       case 'offer':{
         const offer=await bank.offer(room,seat,now);
         room.offers??={};room.offers[seat]=offer;
-        plan.claim=offer.wire;
+        plan.claim=offer.wire;plan.claimOp=offer.op;
         break;
       }
       case 'claim':
@@ -123,7 +155,7 @@ function league(store,bank,clock){
         if(action==='board'&&projection.total===snapshot.total)return lobby(projection);
         book=await store.update(BOOK,refresh);
       }
-      if(action==='tick'&&bank)book=await drain(book);
+      if(action==='tick'&&bank)book=(await drain(book)).book;
       return lobby(book);
     }
     let result;
@@ -150,15 +182,27 @@ function league(store,bank,clock){
     const key=result.room;
     if(!key)return lobby(book);
     const pending=book.rooms[key];
-    if(pending.phase==='confirm'||pending.payout)book=await drain(book,key);
+    let settlementStatus;
+    if(pending.phase==='confirm'||pending.payout)({book,settlementStatus}=await drain(book,key));
     const out=call('league.view',{book,room:key,id,body});
     const saved=book.rooms[key];
-    if(saved.scoring===3&&saved.turnKeys?.length===2&&out.seat>=0){
+    // Per-request progress only. No extra board writes or public diagnostics.
+    if(settlementStatus&&[0,1].includes(out.seat)&&(out.phase==='confirm'||out.claimPending))
+      out.settlementStatus=settlementStatus;
+    if(saved.scoring===3&&saved.turnKeys?.length===2&&out.seat>=0&&!out.recovered){
       out.turnKeys=saved.turnKeys;out.commitment=saved.commitment;
     }
-    if(out.receipt&&saved.scoring===3)out.turnProof=turns.evidence(saved,out.receipt);
+    if(out.receipt&&saved.scoring===3){
+      try{out.turnProof=turns.evidence(saved,out.receipt)}
+      catch(error){
+        // A refund returns both entries regardless of the recorded winner.
+        // Never publish incomplete evidence or relax verification for a win.
+        if(!out.canRefund&&!out.refunded)throw error;
+        delete out.receipt;
+      }
+    }
     if(out.phase==='sign'&&out.seat>=0&&!out.signed)out.entry=bank.entry(book.rooms[key]);
-    if(result.claim)out.claim=result.claim;
+    if(result.claim){out.claim=result.claim;out.claimOp=result.claimOp}
     return out;
   };
 }

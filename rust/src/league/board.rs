@@ -10,6 +10,41 @@ pub(super) fn active(r: &V) -> bool {
     matches!(string(&r["phase"]), "open" | "sign" | "confirm" | "play")
 }
 
+// An unsigned offer has no money at risk. A persisted, fully signed deposit
+// can already be on chain while the referee waits for finality.
+fn funded_seat(r: &V, wallet: &V) -> Option<usize> {
+    if r["mode"] != "sol" || !wallet.is_string() || array(&r["players"]).len() != 2 {
+        return None;
+    }
+    let pending = r["phase"] == "confirm"
+        && r["funding"]["wire"].is_string()
+        && r["funding"]["sig"].is_string();
+    if !pending && !r["deposit"].is_string() {
+        return None;
+    }
+    array(&r["players"])
+        .iter()
+        .position(|p| &p["wallet"] == wallet)
+}
+
+pub(super) fn recoverable(book: &V, wallet: &V) -> bool {
+    entries(&book["rooms"]).any(|(_, r)| {
+        r["paid"].is_null() && r["refunded"].is_null() && funded_seat(r, wallet).is_some()
+    })
+}
+
+// Only a live, signature-verified server session can recover a different
+// browser's seat. Never change the match's original IDs or its turn keys.
+pub(super) fn settlement_seat(book: &V, r: &V, id: &V) -> Option<usize> {
+    let session = &book["sessions"][string(id)];
+    if number(&session["until"]) > number(&book["at"]) {
+        if let Some(i) = funded_seat(r, &session["wallet"]) {
+            return Some(i);
+        }
+    }
+    seat(r, id)
+}
+
 pub(super) fn invited(book: &V, r: &V, id: &V) -> bool {
     if r["linkOnly"] == true {
         return false;
@@ -41,7 +76,7 @@ pub(super) fn presence(book: &mut V, id: &str, now: u64, uid: &V, user: Option<(
         book["sessions"][id] = json!({"name":player,"wallet":wallet,"until":now+SESSION});
     }
     let session = &book["sessions"][id];
-    if session.is_null() {
+    if session.is_null() || session["recoveryOnly"] == true {
         return;
     }
     let prior = &book["online"][id];
@@ -209,6 +244,19 @@ pub(super) fn reconcile(book: &mut V, now: u64, uid: &V) -> u64 {
     now
 }
 
+// Only the original two signing sessions may see each other's progress.
+pub(super) fn signing_status(out: &mut V, r: &V, original: Option<usize>) {
+    let Some(i @ 0..=1) = original else {
+        return;
+    };
+    if r["phase"] == "sign" {
+        let funding = &r["funding"];
+        out["signed"] = (!funding["sigs"][i].is_null()).into();
+        out["otherSigned"] = (!funding["sigs"][1 - i].is_null()).into();
+        out["fundingRenewed"] = (funding["renewed"] == true).into();
+    }
+}
+
 pub(super) fn lobby(book: &V, id: &V) -> V {
     let now = number(&book["at"]);
     let king = &book["king"];
@@ -218,7 +266,7 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
     let mine_rooms: Vec<_> = rooms
         .iter()
         .copied()
-        .filter(|r| r["phase"] != "closed" && seat(r, id).is_some())
+        .filter(|r| r["phase"] != "closed" && settlement_seat(book, r, id).is_some())
         .collect();
     let busy: HashSet<_> = rooms
         .iter()
@@ -258,6 +306,30 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
         }
         v
     };
+    let mine_row = |r: &V| {
+        let mut row = show(r);
+        let index = settlement_seat(book, r, id);
+        let original = seat(r, id);
+        row["seat"] = json!(index);
+        signing_status(&mut row, r, original);
+        if index != original {
+            row["recovered"] = true.into();
+        }
+        if matches!(string(&r["phase"]), "final" | "expired")
+            && r["deposit"].is_string()
+            && r["paid"].is_null()
+            && r["refunded"].is_null()
+        {
+            if !r["payout"].is_null() {
+                row["settlement"] = "pending".into();
+            } else if r["refundAt"].as_u64().is_some_and(|t| now >= t) {
+                row["settlement"] = "refund".into();
+            } else if index.is_some_and(|i| r["winner"] == i) {
+                row["settlement"] = "claim".into();
+            }
+        }
+        row
+    };
     let mut latest: Vec<_> = mine_rooms
         .iter()
         .copied()
@@ -268,16 +340,12 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
         .into_iter()
         .enumerate()
         .filter(|(i, r)| *i < 3 || (r["paid"].is_null() && r["refunded"].is_null()))
-        .map(|(_, room)| show(room))
+        .map(|(_, room)| mine_row(room))
         .collect();
     let own: Vec<_> = mine_rooms
         .into_iter()
         .filter(|r| !matches!(string(&r["phase"]), "final" | "expired"))
-        .map(|r| {
-            let mut row = show(r);
-            row["seat"] = json!(seat(r, id));
-            row
-        })
+        .map(mine_row)
         .collect();
     let incoming: Vec<_> = rooms
         .iter()
@@ -317,6 +385,13 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
         .collect();
     let me = &book["online"][string(id)];
     let session = &book["sessions"][string(id)];
+    let mut profile = V::Null;
+    if number(&session["until"]) > now {
+        profile = copy_keys(session, &["name", "wallet", "until"]);
+        if session["recoveryOnly"] == true {
+            profile["recoveryOnly"] = true.into();
+        }
+    }
     let champion = if king.is_null() {
         V::Null
     } else {
@@ -326,6 +401,6 @@ pub(super) fn lobby(book: &V, id: &V) -> V {
         "terms":rules::terms(rules::DEFAULT),"stakes":{"presets":rules::PRESETS,"min":rules::MIN,"max":rules::MAX,"step":rules::STEP},
         "king":champion,"rivals":rivals,"onlineCount":present.len(),
         "me":if number(&me["until"])>now {copy_keys(me,&["id","name","until"])} else {V::Null},
-        "session":if number(&session["until"])>now {copy_keys(session,&["name","wallet","until"])} else {V::Null},
+        "session":profile,
         "incoming":incoming,"leaders":ranking,"own":own,"latest":latest,"bids":bids,"open":open})
 }

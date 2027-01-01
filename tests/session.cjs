@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const {generateKeyPairSync,sign,randomBytes}=require('node:crypto');
 const bs58=require('node:module').createRequire(require.resolve('../dist/transfers.cjs'))('bs58').default;
 const {league}=require('../dist/crown.cjs');
+const {call:engine}=require('../dist/orbital.js');
 const stake=10_000_000;
 let now=1_800_000_000_000,book,emptyWallet;
 const checks=[],short=new Set();
@@ -17,10 +18,21 @@ const run=league(store,{
     if(wallet===unavailable)throw Object.assign(Error('RPC unavailable'),{status:503});
     if(wallet===emptyWallet||short.has(wallet))throw Object.assign(Error('Insufficient SOL'),{status:409});
   },
-  async prepare(){},async latest(){return {blockhash:'mock'}},entry(){return 'mock'}
+  async prepare(){},async latest(){return {blockhash:'mock'}},entry(){return 'mock'},
+  async offer(room,seat,now){
+    const op=engine('rules.settlement',{...room,seat,now});
+    return {op,wire:'mock-'+op+'-'+room.players[seat].wallet};
+  },
+  claim(room,seat,now,signed){
+    const op=engine('rules.settlement',{...room,seat,now});
+    assert.equal(room.offers[seat].op,op);
+    assert.equal(signed,room.offers[seat].wire);
+    room.payout={sig:'test-receipt',op};
+  },
+  async advance(tx){return tx.sig==='test-receipt'?'paid':'pending'}
 },()=>now);
-function player(name){
-  const id=randomBytes(32).toString('hex'),pair=generateKeyPairSync('ed25519');
+function player(name,pair=generateKeyPairSync('ed25519')){
+  const id=randomBytes(32).toString('hex');
   const wallet=bs58.encode(pair.publicKey.export({type:'spki',format:'der'}).subarray(-32));
   const turnKey=bs58.encode(generateKeyPairSync('ed25519').publicKey.export({format:'der',type:'spki'}).subarray(-32));
   const call=(action,data)=>run({action,turnKey,...data},id);
@@ -28,7 +40,74 @@ function player(name){
     const msg=Buffer.from('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+id+'\n'+now);
     return {wallet,time:now,signature:sign(null,msg,pair.privateKey).toString('base64')};
   };
-  return {wallet,call,login,connect:()=>call('presence',{name,login:login()})};
+  return {wallet,call,login,connect:()=>call('presence',{name,login:login()}),newBrowser:()=>player(name,pair)};
+}
+
+async function recoveredSeats(){
+  const one=player('First'),two=player('Second'),other=player('First');
+  await one.connect();
+  const target=(await two.connect()).me.id;
+  const {id:room}=await one.call('challenge',{stake,target});
+  await two.call('join',{room,stake});
+  const reborn=one.newBrowser(),second=two.newBrowser();
+  await other.connect();
+  const before=structuredClone(book.rooms[room].players);
+  const recover=async user=>(await user.connect()).own;
+  assert.deepEqual(await recover(reborn),[],'A signed wallet alone cannot approve the original entry');
+  await assert.rejects(reborn.call('status',{room}),{status:403});
+  await assert.rejects(other.call('status',{room,sessionWallet:one.wallet}),{status:403});
+  const edit=values=>Object.assign(book.rooms[room],values);
+  edit({phase:'confirm',funding:{wire:'funding-wire',sig:'funding-sig',sigs:['first','second']}});
+  emptyWallet=one.wallet;
+  const waiting=await recover(reborn);
+  assert.equal(waiting[0].id,room);assert.equal(waiting[0].recovered,true);
+  assert.equal(waiting[0].seat,0);
+  const restricted=await reborn.call('heartbeat');
+  assert.equal(restricted.session.recoveryOnly,true);
+  assert.equal(restricted.me,null);
+  assert(!Object.values(book.online).some(p=>p.wallet===one.wallet));
+  delete book.rooms[room].funding;
+  edit({phase:'play',deposit:'funding-sig',seed:42,refundAt:now+86_400_000});
+  const live=await reborn.call('status',{room});
+  assert.equal(live.recovered,true);assert.equal(live.seat,0);
+  assert.equal(live.turn,undefined);assert.equal(live.turnKeys,undefined);
+  assert.equal((await one.call('status',{room})).turn.index,0);
+  for(const action of ['sign','preflight','pitch','swing','cancel']){
+    await assert.rejects(reborn.call(action,{room}),{status:403});
+  }
+  assert.equal((await other.call('board')).own.length,0);
+  assert.deepEqual(book.rooms[room].players,before);
+  edit({phase:'final',ended:now,winner:0,expires:now+3*86_400_000});
+  await assert.rejects(reborn.call('create',{stake}),/Insufficient SOL/);
+  const receipt=(await reborn.call('board')).latest[0];
+  assert.equal(receipt.recovered,true);assert.equal(receipt.settlement,'claim');
+  const guest=(await second.connect()).latest[0];
+  assert.equal(guest.seat,1);assert.equal(guest.settlement,undefined);
+  edit({payout:{sig:'pending',op:1}});
+  assert.equal((await reborn.call('board')).latest[0].settlement,'pending');
+  delete book.rooms[room].payout;
+  await assert.rejects(second.call('prepareClaim',{room}),/Only the winner/);
+  await assert.rejects(other.call('prepareClaim',{room,sessionWallet:one.wallet}),{status:403});
+  await reborn.call('offline');
+  await assert.rejects(reborn.call('prepareClaim',{room}),{status:403});
+  now=(await reborn.connect()).session.until;
+  assert.deepEqual((await reborn.call('board')).latest,[]);
+  await assert.rejects(reborn.call('prepareClaim',{room}),{status:403});
+  await reborn.connect();
+  const offer=await reborn.call('prepareClaim',{room});
+  assert.equal(offer.claim,'mock-1-'+one.wallet);
+  const paid=await reborn.call('claim',{room,signed:offer.claim});
+  assert.equal(paid.paid,'test-receipt');
+  assert.equal((await reborn.call('board')).latest[0].settlement,undefined);
+  await assert.rejects(one.newBrowser().connect(),/Insufficient SOL/);
+  emptyWallet=undefined;
+  const refundId=randomBytes(12).toString('hex');
+  book.rooms[refundId]={...book.rooms[room],id:refundId,refundAt:now,paid:undefined};
+  assert.equal((await second.connect()).latest.find(r=>r.id===refundId).settlement,'refund');
+  const refund=await second.call('prepareClaim',{room:refundId});
+  assert.equal(refund.claim,'mock-3-'+two.wallet);
+  assert.equal((await second.call('claim',{room:refundId,signed:refund.claim})).refunded,'test-receipt');
+  console.log('PASS recovered funded seats, original turn authority, winner claim, refund, sign-out and expiry');
 }
 (async()=>{
   const a=player('ALICE'),b=player('BOB'),stranger=player('OTHER');
@@ -174,6 +253,7 @@ function player(name){
   now=old.expires;
   await assert.rejects(invited.call('join',{room:old.id,stake:privateStake}),{status:409});
   assert.equal((await watch.call('status',{room:old.id})).phase,'closed');
+  await recoveredSeats();
   console.log('PASS ranked link privacy, queue isolation, stake, balance, expiry and first eligible guest');
   console.log('PASS wallet roles, private sessions, exact-stake queue, conditional retry, expiry, bounded skips and error propagation');
 })().catch(e=>{console.error(e);process.exitCode=1});
