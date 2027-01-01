@@ -11,6 +11,7 @@ const legacyProgram='77BX7ZKtBoeBmecYFcJq1HmEdoQGA3J8AmsLqqVw7P6M';
 const memo='MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 const system='11111111111111111111111111111111';
 const budget='ComputeBudget111111111111111111111111111111';
+const lighthouse='L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95';
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 const decode=s=>Buffer.from(bs58.decode(s));
 
@@ -20,25 +21,28 @@ async function finalized(request,sig,text,op,receipt,split){
   const {transaction,meta,slot}=raw||{};
   check(meta?.err===null&&transaction?.signatures?.[0]===sig&&Number.isSafeInteger(slot),
     'Successful finalized transaction unavailable.');
-  const {header,accountKeys:keys,instructions, recentBlockhash}=transaction.message;
+  const {header,accountKeys:keys,instructions,recentBlockhash,addressTableLookups=[]}=transaction.message;
   const program=split?.splitProgram??legacyProgram;
   const payout=op===1||op===2,entry=op===4||op===5;
-  // Budget instructions are allowed only on a split wallet payment. Validate
-  // the complete signed bytes, including every budget instruction, below.
-  const core=entry?instructions.filter(ix=>keys[ix.programIdIndex]!==budget):instructions;
-  const hasBudget=core.length!==instructions.length,hasReplay=payout&&core.length===3;
+  const version=raw.version??'legacy';
+  const loaded=meta.loadedAddresses||{writable:[],readonly:[]};
+  // Budget and read-only Lighthouse assertion guards are allowed only on a
+  // split wallet payment. Validate the complete signed bytes below.
+  const core=entry?instructions.filter(ix=>![budget,lighthouse].includes(keys[ix.programIdIndex])):instructions;
+  const hasReplay=payout&&core.length===3;
   const required=split?1:2;
-  check((raw.version??'legacy')==='legacy'&&header.numRequiredSignatures===required&&
-    transaction.signatures.length===required&&(core.length===2||hasReplay),'Unexpected transaction shape.');
+  check((version==='legacy'||(entry&&version===0&&!addressTableLookups.length&&!loaded.writable.length&&!loaded.readonly.length))&&
+    header.numRequiredSignatures===required&&transaction.signatures.length===required&&
+    (core.length===2||hasReplay),'Unexpected transaction shape.');
   const [ix,note,replay]=core;
   check(keys[ix.programIdIndex]===program&&ix.accounts.length===6&&
     keys[note.programIdIndex]===memo&&note.accounts.length===0&&decode(note.data).equals(Buffer.from(text)),
     'Escrow program or signed memo mismatch.');
   const accounts=ix.accounts.map(i=>keys[i]);
   const [pot,host,guest,referee,house,sys]=accounts;
-  const count=hasReplay||hasBudget?9:8;
+  const count=hasReplay?9:8;
   check(house===FEE_ADDRESS&&sys===system&&new Set([...accounts,program,memo]).size===8&&
-    keys.length===count&&new Set(keys).size===count,'Unexpected escrow accounts.');
+    new Set(keys).size===keys.length&&(entry?keys.length>=8:keys.length===count),'Unexpected escrow accounts.');
   if(hasReplay){
     check(!receipt.forfeit&&receipt.rounds.length<=96,'Unexpected replay of a forfeit or oversized game.');
     const expected=verifier.instruction(receipt.rounds);
@@ -61,11 +65,12 @@ async function finalized(request,sig,text,op,receipt,split){
   }
   // Re-encode the exact public message and authenticate all signatures locally.
   const message=getCompiledTransactionMessageEncoder().encode({
-    version:'legacy',staticAccounts:keys,lifetimeToken:recentBlockhash,
+    version,staticAccounts:keys,lifetimeToken:recentBlockhash,
     header:{numSignerAccounts:required,numReadonlySignerAccounts:header.numReadonlySignedAccounts,
       numReadonlyNonSignerAccounts:header.numReadonlyUnsignedAccounts},
     instructions:instructions.map(i=>({programAddressIndex:i.programIdIndex,
-      accountIndices:i.accounts,data:decode(i.data)}))
+      accountIndices:i.accounts,data:decode(i.data)})),
+    ...(version===0?{addressTableLookups:[]}:{})
   });
   signers.forEach((key,i)=>{
     const pub=createPublicKey({format:'der',type:'spki',

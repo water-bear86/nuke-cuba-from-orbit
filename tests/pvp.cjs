@@ -567,9 +567,10 @@ async function duel(a,b,winner,bid,stake){
    assert.equal(guest.splitProgram,splitProgram);
    return guest;
  }
- async function submit(id,room){
+ async function submit(id,room,modify){
    const offer=await call(id,'preflight',{mode,room});
-   const tx=getTransactionDecoder().decode(Buffer.from(offer.entry,'base64'));
+   let tx=getTransactionDecoder().decode(Buffer.from(offer.entry,'base64'));
+   if(modify)tx=modify(tx);
    const {key,wallet}=account(id);
    assert.deepEqual(Object.keys(tx.signatures),[wallet]);
    const signed=encode({...tx,signatures:{[wallet]:sign(null,tx.messageBytes,key)}});
@@ -577,6 +578,59 @@ async function duel(a,b,winner,bid,stake){
    const pending=await call(id,'sign',payment);
    assert.equal(pending.entryStates[pending.seat],'pending');
    return payment;
+ }
+ // Verify real-world wallet mutations (priority fee > 0.0001 SOL, Lighthouse guard,
+ // v0 encoding and wallet-refreshed blockhash) are accepted by submitEntry.
+ {
+   const {getCompiledTransactionMessageEncoder}=load('@solana/transaction-messages');
+   const {validateEntryMessage}=require('../dist/transfers.cjs');
+   const wRoom=await pair('Wally','Wendy');
+   const offer=await call('Wendy','preflight',{mode,room:wRoom.id});
+   const orig=getTransactionDecoder().decode(Buffer.from(offer.entry,'base64'));
+   const msg=getCompiledTransactionMessageDecoder().decode(orig.messageBytes);
+   const budgetIdx=msg.staticAccounts.length;
+   msg.staticAccounts.push('ComputeBudget111111111111111111111111111111');
+   const lhIdx=msg.staticAccounts.length;
+   msg.staticAccounts.push('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95');
+   msg.header.numReadonlyNonSignerAccounts+=2;
+   const priceData=Buffer.alloc(9);priceData[0]=3;priceData.writeBigUInt64LE(500000n,1);
+   msg.instructions.unshift({programAddressIndex:budgetIdx,accountIndices:[],data:priceData});
+   msg.instructions.push({programAddressIndex:lhIdx,accountIndices:[0],data:Buffer.from([4,0,1,0])});
+   const v0Bytes=getCompiledTransactionMessageEncoder().encode({...msg,version:0,addressTableLookups:[]});
+   validateEntryMessage(orig,v0Bytes);
+   const freshHash=account('FreshBlockhash').wallet;
+   const refreshedBytes=getCompiledTransactionMessageEncoder().encode({...msg,version:0,addressTableLookups:[],lifetimeToken:freshHash});
+   assert.throws(()=>validateEntryMessage(orig,refreshedBytes),/Wrong escrow/);
+   assert.equal(validateEntryMessage(orig,refreshedBytes,{allowBlockhashChange:true}).blockhash,freshHash);
+   // Verify submitEntry checks isBlockhashValid for wallet-refreshed blockhashes.
+   let blockhashValidResult=false;
+   const checkGame=handler(store,async(method,args)=>{
+     if(method==='isBlockhashValid'){
+       assert.equal(args[0],freshHash);
+       return {value:blockhashValidResult};
+     }
+     return splitRpc(method,args);
+   },()=>now,referee,FEE_ADDRESS,program,splitProgram);
+   const {key:wKey,wallet:wWallet}=account('Wendy');
+   const refreshedWire=encode({messageBytes:refreshedBytes,signatures:{[wWallet]:sign(null,refreshedBytes,wKey)}});
+   await assert.rejects(checkGame({action:'sign',mode,room:wRoom.id,blockhash:offer.fundingId,signed:refreshedWire},'Wendy'),/Entry expired/);
+   blockhashValidResult=true;
+   // Also confirm an unmodified ComputeBudget-only fee above 0.0001 SOL passes LiteSVM end to end.
+   const cbMsg=getCompiledTransactionMessageDecoder().decode(orig.messageBytes);
+   const cbIdx=cbMsg.staticAccounts.length;
+   cbMsg.staticAccounts.push('ComputeBudget111111111111111111111111111111');
+   cbMsg.header.numReadonlyNonSignerAccounts++;
+   cbMsg.instructions.unshift({programAddressIndex:cbIdx,accountIndices:[],data:priceData});
+   const cbBytes=getCompiledTransactionMessageEncoder().encode(cbMsg);
+   const cbWire=encode({messageBytes:cbBytes,signatures:{[wWallet]:sign(null,cbBytes,wKey)}});
+   const cbRes=await checkGame({action:'sign',mode,room:wRoom.id,blockhash:offer.fundingId,signed:cbWire},'Wendy');
+   assert.equal(cbRes.entryStates[1],'pending');
+   const cbPaid=await checkGame({action:'status',mode,room:wRoom.id},'Wendy');
+   assert.equal(cbPaid.entryStates[1],'paid');
+   await call('Wally','cancel',{mode,room:wRoom.id}).catch(()=>{});
+   now+=301000;vm.expireBlockhash();
+   await tick();await tick();await tick();
+   console.log('PASS wallet-added ComputeBudget (>0.0001 SOL), Lighthouse guard, v0 and refreshed blockhash validation');
  }
  const a='Jake',b='Jane',guest=await pair(a,b),room=guest.id;
  const house=rawBalance(FEE_ADDRESS),before=[balance(a),balance(b),txCount],fees=balance('Referee');

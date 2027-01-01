@@ -55,7 +55,8 @@ module.exports=async function pvp(req,res){
         e.message?.startsWith('Insufficient SOL')?'balance':
         e.message?.startsWith('Opponent no longer')?'opponent-balance':
         e.rpcKind?'mainnet':'request';
-      console.warn('PvP entry or payout',action,Number.isInteger(e.status)?e.status:503,reason);
+      const detail=reason==='message'&&['version','blockhash','accounts','budget','fee','lighthouse','core'].includes(e.entryReason)?e.entryReason:'';
+      console.warn('PvP entry or payout',action,Number.isInteger(e.status)?e.status:503,detail?reason+':'+detail:reason);
     }
     if(e.code==='PVP_BUSY'){
       res.setHeader('Retry-After','1');

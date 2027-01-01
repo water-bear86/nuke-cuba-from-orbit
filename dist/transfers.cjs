@@ -57,6 +57,11 @@ async function rpc(method,params){
   return json.result;
 }
 const FEE_ADDRESS='7kr6QQYM4aTQNindD5XwEGYpUS3cv5UyUx22ReYen9Q';
+const BUDGET='ComputeBudget111111111111111111111111111111';
+const LIGHTHOUSE='L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95';
+// Cap wallet-added priority fees at 0.005 SOL. The player is the sole signer
+// and fee payer; the referee never signs or pays for an entry deposit.
+const MAX_PRIORITY_FEE=5000000n;
 const BINARY='bae9b05bf1ae5d9cf74e3cec9daa895087ad20410528f83665be2467a5c8682a';
 const SPLIT_BINARY='810ef443afc9f13e2d980b60d5af28c17fa2231b7cc62d50699bc61fcefb93c5';
 const LOADER='BPFLoaderUpgradeab1e11111111111111111111111';
@@ -147,40 +152,83 @@ function signature(expected,wire,who){
   return sig;
 }
 // One payer owns the entire split-entry signature. Compare the resolved
-// instructions, permissions and lifetime, allowing a wallet to reorder keys
-// or add a bounded compute price/limit. Never rewrite signed bytes.
-function validateEntryMessage(expected,raw){
-  const budget='ComputeBudget111111111111111111111111111111';
-  const bad=ok=>check(ok,'Wrong escrow transaction. Recheck the stake and wallet fee settings.',403);
+// instructions, permissions and lifetime, allowing wallets to reorder keys,
+// re-encode as v0 without lookup tables, refresh the blockhash, add bounded
+// compute budget instructions or append read-only Lighthouse assertion guards.
+// Never rewrite signed bytes.
+function validateEntryMessage(expected,raw,{allowBlockhashChange=false}={}){
+  const bad=(ok,reason='message')=>{
+    if(!ok)throw Object.assign(new Error('Wrong escrow transaction. Recheck the stake and wallet fee settings.'),{status:403,entryReason:reason});
+  };
   const decode=bytes=>getCompiledTransactionMessageDecoder().decode(bytes);
   const want=decode(expected.messageBytes),msg=decode(raw);
+  bad(msg.version==='legacy'||(msg.version===0&&!(msg.addressTableLookups?.length)),'version');
+  bad(allowBlockhashChange?typeof msg.lifetimeToken==='string'&&isAddress(msg.lifetimeToken):msg.lifetimeToken===want.lifetimeToken,'blockhash');
   const keys=msg.staticAccounts,base=want.staticAccounts;
-  bad(msg.version==='legacy'&&msg.lifetimeToken===want.lifetimeToken&&base.length===8&&
-    keys[0]===base[0]&&msg.header.numSignerAccounts===1&&msg.header.numReadonlySignerAccounts===0&&
-    msg.header.numReadonlyNonSignerAccounts===keys.length-3&&new Set(keys).size===keys.length&&
-    base.every((key,i)=>keys.includes(key)&&(keys.indexOf(key)<3)===(i<3)));
-  const core=[];
-  let price,limit;
-  for(const ix of msg.instructions){
+  const writableCount=keys.length-msg.header.numReadonlyNonSignerAccounts;
+  bad(base.length===8&&keys[0]===base[0]&&msg.header.numSignerAccounts===1&&
+    msg.header.numReadonlySignerAccounts===0&&writableCount>=3&&writableCount<=keys.length&&
+    new Set(keys).size===keys.length&&
+    base.every((key,i)=>keys.includes(key)&&(keys.indexOf(key)<writableCount)===(i<3)),'accounts');
+  const baseSet=new Set(base),extraWritable=new Set(keys.slice(0,writableCount).filter(k=>!baseSet.has(k)));
+  const core=[],allowedExtras=new Set(),memWrite=new Map(),memClose=new Map();
+  let price,limit,heap,loaded,guards=0;
+  for(const [ixIndex,ix] of msg.instructions.entries()){
     const program=keys[ix.programAddressIndex];
-    if(program!==budget){core.push(ix);continue}
-    bad(!ix.accountIndices?.length);
-    const data=Buffer.from(ix.data||[]);
-    if(data[0]===2&&data.length===5&&limit===undefined){
-      limit=data.readUInt32LE(1);bad(limit>0&&limit<=1400000);
-    }else if(data[0]===3&&data.length===9&&price===undefined){
-      price=data.readBigUInt64LE(1);
-    }else bad(false);
+    if(program===BUDGET){
+      bad(!ix.accountIndices?.length,'budget');
+      const data=Buffer.from(ix.data||[]);
+      if(data[0]===1&&data.length===5&&heap===undefined){
+        heap=data.readUInt32LE(1);bad(heap>0&&heap<=262144&&heap%1024===0,'budget');
+      }else if(data[0]===2&&data.length===5&&limit===undefined){
+        limit=data.readUInt32LE(1);bad(limit>0&&limit<=1400000,'budget');
+      }else if(data[0]===3&&data.length===9&&price===undefined){
+        price=data.readBigUInt64LE(1);
+      }else if(data[0]===4&&data.length===5&&loaded===undefined){
+        loaded=data.readUInt32LE(1);bad(loaded>0&&loaded<=67108864,'budget');
+      }else bad(false,'budget');
+      allowedExtras.add(BUDGET);
+      continue;
+    }
+    if(program===LIGHTHOUSE){
+      // Permit Lighthouse assertion guards (2..17) and paired MemoryWrite (0) /
+      // MemoryClose (1) on temporary non-base memory accounts injected by wallets.
+      const data=Buffer.from(ix.data||[]);
+      const disc=data[0];
+      bad(guards<8&&data.length>=2&&disc<=17,'lighthouse');
+      guards++;
+      allowedExtras.add(LIGHTHOUSE);
+      let touchedMem=false;
+      for(const n of ix.accountIndices||[]){
+        bad(Number.isInteger(n)&&n>=0&&n<keys.length,'lighthouse');
+        const key=keys[n];
+        if(disc===0||disc===1){
+          bad(key===keys[0]||key===SYSTEM||key===LIGHTHOUSE||!baseSet.has(key),'lighthouse');
+          if(extraWritable.has(key)){
+            touchedMem=true;
+            (disc===0?memWrite:memClose).set(key,ixIndex);
+          }
+        }
+        allowedExtras.add(key);
+      }
+      if(disc===0||disc===1)bad(touchedMem,'lighthouse');
+      continue;
+    }
+    core.push(ix);
   }
-  // A wallet can only add a priority fee up to 0.0001 SOL. The referee
-  // never signs any part of the player's transaction or pays its fee.
-  bad((price??0n)*BigInt(limit??1400000)<=100000n*1000000n);
-  bad(keys.length===8+Number(price!==undefined||limit!==undefined)&&core.length===2);
+  for(const key of extraWritable){
+    bad(memWrite.has(key)&&memClose.has(key)&&memClose.get(key)>memWrite.get(key),'lighthouse');
+  }
+  const nonBudget=core.length+guards;
+  const effectiveLimit=BigInt(limit??Math.min(1400000,200000*nonBudget));
+  bad((price??0n)*effectiveLimit<=MAX_PRIORITY_FEE*1000000n,'fee');
+  bad(core.length===2&&keys.every(k=>baseSet.has(k)||allowedExtras.has(k)),'core');
   for(const [i,ix] of core.entries()){
     const ref=want.instructions[i],indices=ix.accountIndices||[],accounts=ref.accountIndices||[];
     bad(keys[ix.programAddressIndex]===base[ref.programAddressIndex]&&indices.length===accounts.length&&
-      indices.every((n,j)=>keys[n]===base[accounts[j]])&&Buffer.from(ix.data||[]).equals(Buffer.from(ref.data)));
+      indices.every((n,j)=>keys[n]===base[accounts[j]])&&Buffer.from(ix.data||[]).equals(Buffer.from(ref.data)),'core');
   }
+  return {blockhash:msg.lifetimeToken};
 }
 function escrow(request=rpc,key,house,program,splitProgram){
   if(!key||!program||house!==FEE_ADDRESS)return null;
@@ -267,20 +315,25 @@ function escrow(request=rpc,key,house,program,splitProgram){
     check(hash&&hash.blockhash===body.blockhash,'Entry expired. Pay again with a fresh quote.',409);
     const wire=body.signed;
     check(typeof wire==='string'&&wire.length<=1644,'Invalid transaction.');
-    let tx;
+    let tx,entryMeta;
     try{
       const bytes=Buffer.from(wire,'base64');
       check(bytes[0]===1&&bytes.length<=1232&&bytes.toString('base64')===wire,'Invalid entry.');
       tx=getTransactionDecoder().decode(bytes);
       check(encode(tx)===wire,'Invalid entry.');
-      validateEntryMessage(compile(r,4+i,who,hash),tx.messageBytes);
+      entryMeta=validateEntryMessage(compile(r,4+i,who,hash),tx.messageBytes,{allowBlockhashChange:true});
     }catch(e){if(e.status)throw e;check(false,'Malformed payment.')}
     const sig=tx.signatures[who];
     check(sig&&verify(null,tx.messageBytes,walletKey(who),sig),'Wrong signer. Use your player wallet.',403);
-    const [heightNow]=await Promise.all([request('getBlockHeight',[{commitment:'confirmed'}]),
-      checkFunds(who,r.stake,true),verifyProgram(request,splitProgram,true)]);
-    check(Number.isSafeInteger(heightNow)&&heightNow<=hash.lastValidBlockHeight,'Entry expired. Try again.',409);
-    r.entries[i]={wire,hash,sig:bs58.encode(sig)};
+    const changedBlockhash=entryMeta.blockhash!==hash.blockhash;
+    const [heightNow,blockhashValid]=await Promise.all([
+      request('getBlockHeight',[{commitment:'confirmed'}]),
+      changedBlockhash?request('isBlockhashValid',[entryMeta.blockhash,{commitment:'confirmed'}]):null,
+      checkFunds(who,r.stake,true),verifyProgram(request,splitProgram,true)
+    ]);
+    if(changedBlockhash)check(blockhashValid?.value===true,'Entry expired. Try again.',409);
+    else check(Number.isSafeInteger(heightNow)&&heightNow<=hash.lastValidBlockHeight,'Entry expired. Try again.',409);
+    r.entries[i]={wire,hash,sig:bs58.encode(sig),...(changedBlockhash?{blockhash:entryMeta.blockhash}:{})};
     r.entryOffers[i]=null;
   }
   // Only stored results or a matured refund can choose this instruction.
@@ -370,6 +423,10 @@ function escrow(request=rpc,key,house,program,splitProgram){
       stage='height';
       if(await height()>tx.hash.lastValidBlockHeight){
         if(await status())return 'pending';
+        if(tx.blockhash&&tx.blockhash!==tx.hash.blockhash){
+          const valid=await request('isBlockhashValid',[tx.blockhash,{commitment:'finalized'}]);
+          if(valid?.value===true)return 'pending';
+        }
         if(room?.splitProgram){
           // A lagging signature index must not turn a funded seat into a
           // second payment prompt. Check the finalized account and actual

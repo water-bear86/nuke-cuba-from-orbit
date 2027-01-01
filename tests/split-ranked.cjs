@@ -41,23 +41,59 @@ function pair(){
     });
   })];
   const responses=new Map();
-  function wire(op,signer,{replay=false,computePrice}={}){
+  function wire(op,signer,{replay=false,computePrice,computeLimit,loadedSize,lighthouse,v0=false,memoryGuard=false,unclosedMemory=false}={}){
     const {messageBytes}=compile(room,op,signer.wallet,{blockhash:pair().wallet,lastValidBlockHeight:100},{replay});
     const msg=getCompiledTransactionMessageDecoder().decode(messageBytes);
-    if(computePrice!==undefined){
-      const data=Buffer.alloc(9);
-      data[0]=3;data.writeBigUInt64LE(computePrice,1);
-      const budget='ComputeBudget111111111111111111111111111111';
-      msg.instructions.unshift({programAddressIndex:msg.staticAccounts.length,accountIndices:[],data});
-      msg.staticAccounts.push(budget);
-      msg.header.numReadonlyNonSignerAccounts++;
+    const addReadonly=key=>{
+      let i=msg.staticAccounts.indexOf(key);
+      if(i<0){i=msg.staticAccounts.length;msg.staticAccounts.push(key);msg.header.numReadonlyNonSignerAccounts++}
+      return i;
+    };
+    const addWritable=key=>{
+      const insertAt=msg.staticAccounts.length-msg.header.numReadonlyNonSignerAccounts;
+      msg.staticAccounts.splice(insertAt,0,key);
+      for(const ix of msg.instructions){
+        if(ix.programAddressIndex>=insertAt)ix.programAddressIndex++;
+        if(ix.accountIndices)ix.accountIndices=ix.accountIndices.map(n=>n>=insertAt?n+1:n);
+      }
+      return insertAt;
+    };
+    if(computePrice!==undefined||computeLimit!==undefined||loadedSize!==undefined){
+      const budgetIdx=addReadonly('ComputeBudget111111111111111111111111111111');
+      if(loadedSize!==undefined){
+        const data=Buffer.alloc(5);data[0]=4;data.writeUInt32LE(loadedSize,1);
+        msg.instructions.unshift({programAddressIndex:budgetIdx,accountIndices:[],data});
+      }
+      if(computePrice!==undefined){
+        const data=Buffer.alloc(9);data[0]=3;data.writeBigUInt64LE(computePrice,1);
+        msg.instructions.unshift({programAddressIndex:budgetIdx,accountIndices:[],data});
+      }
+      if(computeLimit!==undefined){
+        const data=Buffer.alloc(5);data[0]=2;data.writeUInt32LE(computeLimit,1);
+        msg.instructions.unshift({programAddressIndex:budgetIdx,accountIndices:[],data});
+      }
     }
-    const raw=getCompiledTransactionMessageEncoder().encode(msg);
+    if(lighthouse){
+      const lhIdx=addReadonly('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95');
+      const accts=(lighthouse.accounts||[]).map(k=>k==='payer'?0:addReadonly(k));
+      msg.instructions.push({programAddressIndex:lhIdx,accountIndices:accts,data:Buffer.from(lighthouse.data)});
+    }
+    if(memoryGuard||unclosedMemory){
+      const memIdx=addWritable(pair().wallet);
+      const lhIdx=addReadonly('L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95');
+      const sysIdx=msg.staticAccounts.indexOf('11111111111111111111111111111111');
+      msg.instructions.unshift({programAddressIndex:lhIdx,accountIndices:[lhIdx,sysIdx,0,memIdx,0],data:Buffer.from([0,0,0,1])});
+      msg.instructions.push({programAddressIndex:lhIdx,accountIndices:[memIdx,0],data:Buffer.from([6,0,1])});
+      if(!unclosedMemory)msg.instructions.push({programAddressIndex:lhIdx,accountIndices:[lhIdx,0,memIdx],data:Buffer.from([1,0])});
+    }
+    const compiled=v0?{...msg,version:0,addressTableLookups:[]}:msg;
+    const raw=getCompiledTransactionMessageEncoder().encode(compiled);
     const sig=bs58.encode(sign(null,raw,signer.privateKey));
-    const message={header:{numRequiredSignatures:1,numReadonlySignedAccounts:msg.header.numReadonlySignerAccounts,
-      numReadonlyUnsignedAccounts:msg.header.numReadonlyNonSignerAccounts},
-      accountKeys:msg.staticAccounts,recentBlockhash:msg.lifetimeToken,
-      instructions:msg.instructions.map(ix=>({programIdIndex:ix.programAddressIndex,
+    const message={header:{numRequiredSignatures:1,numReadonlySignedAccounts:compiled.header.numReadonlySignerAccounts,
+      numReadonlyUnsignedAccounts:compiled.header.numReadonlyNonSignerAccounts},
+      accountKeys:compiled.staticAccounts,recentBlockhash:compiled.lifetimeToken,
+      ...(v0?{addressTableLookups:[]}:{}),
+      instructions:compiled.instructions.map(ix=>({programIdIndex:ix.programAddressIndex,
         accounts:ix.accountIndices||[],data:bs58.encode(ix.data)}))};
     const fee=5000,principal=op===5?0:op===4?stake:2*stake;
     const preBalances=message.accountKeys.map(k=>k===room.escrow?principal:1e9);
@@ -66,7 +102,7 @@ function pair(){
     const add=(key,val)=>postBalances[message.accountKeys.indexOf(key)]+=val;
     if(op===2){add(room.escrow,-2*stake);add(b.wallet,19_400_000);add(FEE_ADDRESS,600_000)}
     else{add(room.escrow,stake);add(signer.wallet,-stake)}
-    responses.set(sig,{version:'legacy',slot:op===4?222:op===5?111:333,transaction:{message,signatures:[sig]},
+    responses.set(sig,{version:v0?0:'legacy',slot:op===4?222:op===5?111:333,transaction:{message,signatures:[sig]},
       meta:{err:null,fee,preBalances,postBalances,logMessages:replay?[
         'Program '+verifier.program+' invoke [1]',
         'Program log: 0x7, 0x0, 0x'+room.players[1].score.feet.toString(16)+', 0x0, 0x0',
@@ -86,9 +122,9 @@ function pair(){
     assert.equal(method,'getTransaction');assert.equal(args[1].commitment,'finalized');
     return responses.get(args[0]);
   };
-  // Deliberately fund the guest seat first. Finality of the host deposit
-  // determines the earliest valid settlement slot for this game.
-  room.guestDeposit=wire(5,b,{computePrice:1000n});
+  // Deliberately fund the guest seat first with realistic wallet modifications:
+  // priority fee > 0.0001 SOL without explicit CU limit, plus Phantom Lighthouse guard.
+  room.guestDeposit=wire(5,b,{computePrice:500000n,loadedSize:65536,lighthouse:{accounts:['payer'],data:[4,0,1,0,0,0]}});
   room.deposit=wire(4,a);
   const {receipt}=call('league.summary',{room,id:'',now:0});
   const proof=turns.evidence(room,receipt);
@@ -118,7 +154,13 @@ function pair(){
   responses.get(room.guestDeposit).meta.postBalances[0]--;
   await assert.rejects(verify(),/amounts/);
   responses.get(room.guestDeposit).meta.postBalances[0]++;
-  const excessive=wire(5,b,{computePrice:10000000n});
+  // Versioned v0 (no lookup tables) and paired Lighthouse MemoryWrite/MemoryClose guards are accepted.
+  const v0Guarded=wire(5,b,{v0:true,computeLimit:250000,computePrice:1000000n,memoryGuard:true});
+  assert.equal((await verify({payout:null,proof:{...proof,guestFunding:v0Guarded}})).guestFunding,v0Guarded);
+  // Unclosed Lighthouse MemoryWrite and excessive priority fees (> 0.005 SOL) are rejected.
+  const unclosed=wire(5,b,{unclosedMemory:true});
+  await assert.rejects(verify({payout:null,proof:{...proof,guestFunding:unclosed}}),/Wrong escrow/);
+  const excessive=wire(5,b,{computePrice:20000000n});
   await assert.rejects(verify({payout:null,proof:{...proof,guestFunding:excessive}}),/Wrong escrow/);
   binary[100]^=1;
   await assert.rejects(verify(),/reviewed build/);
