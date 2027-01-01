@@ -273,6 +273,13 @@ class ChallengeLobby {
     };
   }
   show(title,body,buttons=[],room=null){
+    const oldChat=this.card.querySelector('.chatInput');
+    if(oldChat){
+      this.chatDraft=oldChat.value;
+      this.chatFocus=document.activeElement===oldChat;
+      this.chatSelection=this.chatFocus?[oldChat.selectionStart,oldChat.selectionEnd]:null;
+      this.chatScroll=this.card.querySelector('.chatMessages')?.scrollTop;
+    }else this.chatFocus=false;
     this.stopFollowing?.();
     this.closeSignIn?.();
     this.stopWatching?.();
@@ -467,6 +474,79 @@ class ChallengeLobby {
       return this.request('heartbeat',{mode:'sol'});
     return this.request('lobby');
   }
+  attachChat(data,anchor){
+    const section=document.createElement('section');
+    section.className='lobbyChat';section.setAttribute('aria-label','Dugout chat');
+    section.innerHTML='<div class="chatHead"><h3>Dugout chat</h3><span>LIVE FROM THE HILL</span></div>'+
+      '<ol class="chatMessages" role="log" aria-label="Recent messages" aria-live="polite" aria-relevant="additions"></ol>'+
+      '<form class="chatForm"><input class="chatInput" aria-label="Chat message" maxlength="160" autocomplete="off" placeholder="Say something…">'+
+      '<button type="submit">SEND</button></form><p class="chatNote"></p><p class="chatStatus" role="status"></p>';
+    anchor.append(section);
+    const input=section.querySelector('.chatInput');
+    input.value=this.chatDraft||'';
+    input.oninput=()=>{this.chatDraft=input.value;this.updateChatControls()};
+    section.querySelector('form').onsubmit=event=>{event.preventDefault();this.sendChat()};
+    this.renderChat(data);
+    if(this.chatFocus&&!document.hidden){
+      input.focus({preventScroll:true});
+      if(this.chatSelection)input.setSelectionRange(...this.chatSelection);
+    }
+    this.chatFocus=false;
+  }
+  updateChatControls(){
+    const root=this.card.querySelector('.lobbyChat');if(!root)return;
+    const session=this.activeSession();
+    const input=root.querySelector('.chatInput');
+    input.disabled=!session||!!this.chatSending;
+    input.placeholder=session?'Say something…':'Connect a wallet to chat';
+    root.querySelector('button').disabled=!session||!!this.chatSending||input.value.trim().length<2;
+    root.querySelector('.chatNote').textContent=session?'Posting as '+session.name+' · 160 characters max':'Read along. Connect a wallet to join in.';
+    root.querySelector('.chatStatus').textContent=this.chatStatus||'';
+  }
+  renderChat(data){
+    if(data?.messages)this.chatMessages=data.messages;
+    const root=this.card.querySelector('.lobbyChat');if(!root)return;
+    const list=root.querySelector('.chatMessages'),messages=this.chatMessages||[];
+    const revision=messages.map(m=>m.id).join(':');
+    if(list.dataset.revision!==revision){
+      const bottom=list.scrollHeight-list.scrollTop-list.clientHeight<32;
+      const old=list.dataset.revision?.split(':').filter(Boolean)||[];
+      const append=old.length>0&&old.length<=messages.length&&old.every((id,i)=>messages[i].id===id);
+      if(!append)list.replaceChildren();
+      if(!messages.length){
+        const empty=document.createElement('li');empty.className='chatEmpty';
+        empty.textContent='Quiet in the dugout. First one up?';list.append(empty);
+      }
+      for(const m of append?messages.slice(old.length):messages){
+        const row=document.createElement('li');
+        const name=document.createElement('strong');name.textContent=m.name;
+        const time=document.createElement('time');time.dateTime=new Date(m.at).toISOString();
+        time.textContent=new Date(m.at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+        const body=document.createElement('span');body.textContent=m.text;
+        row.append(name,time,body);list.append(row);
+      }
+      list.dataset.revision=revision;
+      if(bottom||this.chatScroll===undefined)list.scrollTop=list.scrollHeight;
+      else list.scrollTop=this.chatScroll;
+      this.chatScroll=undefined;
+    }
+    this.updateChatControls();
+  }
+  async sendChat(){
+    const input=this.card.querySelector('.chatInput');
+    if(!input||this.chatSending)return;
+    const text=input.value.trim();
+    if(text.length<2)return;
+    const nonce=Array.from(crypto.getRandomValues(new Uint8Array(8)),x=>x.toString(16).padStart(2,'0')).join('');
+    this.chatSending=true;this.chatStatus='Sending…';this.updateChatControls();
+    try{
+      const result=await this.request('chat',{text,nonce});
+      this.chatDraft='';this.chatStatus='Sent';
+      const current=this.card.querySelector('.chatInput');if(current)current.value='';
+      this.renderChat(result.chat);
+    }catch(error){this.chatStatus=error.message||'Message failed. Try again.'}
+    finally{this.chatSending=false;this.updateChatControls()}
+  }
   board(){
     this.waitingRoom(null);
     if(this.info.session&&!this.activeSession())this.info={...this.info,session:null,me:null};
@@ -522,6 +602,7 @@ class ChallengeLobby {
       }
       arenaCol.append(boardEl);
       deck.append(hillCol,arenaCol);
+      this.attachChat(info.chat,arenaCol);
     }
     this.bindPicker();
     this.clock=setInterval(()=>Battleboard.tick(this.card,Date.now()+(this.offset||0)),500);
@@ -529,7 +610,8 @@ class ChallengeLobby {
       const fresh=await this.refreshBoard();
       if(this.version!==rev||this.busy===rev||this.actionCount!==count||this.signInOpen)return;
       this.info=fresh;
-      if(this.card.querySelector('input:focus,select:focus,input[aria-invalid="true"]')&&
+      this.renderChat(fresh.chat);
+      if(this.card.querySelector('input:focus:not(.chatInput),select:focus,input[aria-invalid="true"]')&&
         fresh.session?.wallet===info.session?.wallet&&fresh.session?.name===info.session?.name)return;
       if(Orbital.call('rooms.changed',{previous:info,fresh})){
         const scroll=this.el.scrollTop;
@@ -1348,6 +1430,11 @@ class ChallengeLobby {
     const notice=mode==='sol'&&data.phase==='sign'&&data.turnKeys?
       '<p class="note signingHint">Stay in this browser. Your signed plays are public.</p>':'';
     this.show(plan.title,plan.body+notice,plan.buttons.map(([action,label,style])=>[label,actions[action],style]),data);
+    if(mode==='sol'&&['open','sign','confirm'].includes(data.phase)){
+      const dock=document.createElement('div');dock.className='roomChat';
+      this.card.querySelector('#actions').before(dock);
+      this.attachChat(data.chat,dock);
+    }
     this.card.querySelectorAll('.lineup .stat b').forEach(b=>{
       const t=b.textContent.trim().toLowerCase();
       if(t==='paid'||t==='ready'||t==='signed'||t==='won')b.dataset.status='ready';

@@ -2,11 +2,13 @@
 const {storage}=require('../pvp-store.cjs');
 const {handler,tag,check}=require('../showdown.cjs');
 const {configuration,results}=require('../results.cjs');
+const {lobbyChat}=require('../lobby-chat.cjs');
 const production=process.env.VERCEL_ENV==='production';
 const store=storage(production);
 let config;
 try{config=configuration()}catch{console.error('Trophy configuration invalid. Minting disabled.')}
 const proofs=results(store,config);
+const chat=lobbyChat(store);
 const run=handler(store,undefined,Date.now,production?process.env.PVP_REFEREE_KEY:undefined,production?process.env.PVP_HOUSE_ADDRESS:undefined,production?process.env.PVP_ESCROW_PROGRAM:undefined,production?process.env.PVP_SPLIT_PROGRAM:undefined);
 module.exports=async function pvp(req,res){
   res.setHeader('Cache-Control','private, no-store');
@@ -40,6 +42,10 @@ module.exports=async function pvp(req,res){
     check(body&&typeof body==='object'&&JSON.stringify(body).length<=3500,'Invalid request.');
     check(body.action!=='tick','Private route.',403);
     const id=tag(token);
+    if(body.action==='chat'){
+      const board=await run({action:'lobby'},id);
+      return res.status(200).json({chat:await chat.post(board.session,body.text,body.nonce)});
+    }
     if(body.action==='trophy')return res.status(200).json(await proofs.claim(body,id,Date.now()));
     if(body.action==='trophyStatus')return res.status(200).json(await proofs.refresh(body.digest));
     const received=Date.now();
@@ -48,6 +54,11 @@ module.exports=async function pvp(req,res){
     // publish its proof on the scorecard poll or scheduled settlement.
     const defer=body.action==='swing'&&game.splitProgram&&game.turnProof?.version===3;
     const response=defer?game:await proofs.present(game);
+    if(body.action==='lobby'||body.action==='heartbeat'||
+       response.mode==='sol'&&['open','sign','confirm'].includes(response.phase)){
+      try{response.chat=await chat.read()}
+      catch{console.warn('Lobby chat unavailable')}
+    }
     res.setHeader('X-Pvp-Received',String(received));
     res.setHeader('X-Pvp-Sent',String(Date.now()));
     res.status(200).json(response);

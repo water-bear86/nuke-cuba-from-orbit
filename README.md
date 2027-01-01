@@ -60,6 +60,8 @@ In ranked play the server sends one pitch at a time and scores a swing when it a
 
 PvP opens King of the Hill with the live Battleboard directly below it. Pick your entry once on the hill. **Connect wallet** signs you in and lists you under Rivals for challenges. Sign-in checks your balance without moving SOL. The session lasts up to 12 hours in this browser. **Sign out** ends it immediately. Inactive players disappear after 90 seconds and return when they reopen the board.
 
+**Dugout chat** sits below the Battleboard and in the waiting room. Anyone can read it; posting uses your signed-in player handle without another wallet prompt. Messages are plain text, limited to 160 characters and disappear from the public feed after an hour. Posting is limited to one message every five seconds and five per minute. Chat lives in separate storage and does not hold up match payments or gameplay.
+
 Choose a public handle using 2 to 12 letters, numbers or underscores. **Edit** lets you change it for future matches by signing a message with the same wallet. **View card** shows the winner and opponent with the capitalization they chose for that match. A handle is a display name. Only the wallet that entered the match can receive the prize.
 
 Use a funded Mainnet player account. The escrow requires two players, a referee and a fee recipient with different addresses. If the wallet only shares the fee account, switch accounts in your wallet. The board lists available accounts and excludes the fee address.
