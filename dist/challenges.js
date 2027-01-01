@@ -11,7 +11,6 @@ const walletAPI={register(...wallets){
 window.addEventListener('wallet-standard:register-wallet',e=>e.detail(walletAPI));
 window.dispatchEvent(new CustomEvent('wallet-standard:app-ready',{detail:walletAPI}));
 
-const WALLET_ICON_SVG='<svg class="wsIcon" viewBox="0 0 18 16" aria-hidden="true"><path fill="#ffdb3f" d="M2 2h12v2H2z"/><path fill="#5b459e" d="M1 4h15v10H1z"/><path fill="#83ffe2" d="M11 7h6v4h-6z"/><path fill="#100940" d="M13 8h2v2h-2z"/></svg>';
 const safeWalletIcon=icon=>typeof icon==='string'&&/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(icon)?icon:null;
 const shortWallet=addr=>addr&&addr.length>10?addr.slice(0,4)+'…'+addr.slice(-4):addr||'';
 
@@ -107,9 +106,7 @@ class ChallengeLobby {
       return node;
     };
     const row=add(line,'div',undefined,'idBar');
-    const main=add(row,'div',undefined,'idMain');
-    add(main,'i',undefined,'idDot');
-    const infoCol=add(main,'div',undefined,'idMeta');
+    const infoCol=add(row,'div',undefined,'idMeta');
     const topLine=add(infoCol,'div',undefined,'idTitle');
     add(topLine,'strong',session?'Signed in · @'+session.name:loading?'Checking sign-in…':'Signed out');
     if(pinned&&wallets.length>1&&!onBoard){
@@ -153,10 +150,6 @@ class ChallengeLobby {
           copy.textContent='Selected';
         }
       };
-    }else if(!loading){
-      const hint=wallets.length>1?wallets.length+' Solana wallets ready':
-        wallets.length===1?wallets[0].name+' ready · Free sign-in':'Mainnet SOL · Free sign-in';
-      add(infoCol,'span',hint,'idSub');
     }
     if(session){
       if(this.info?.enabled&&(onBoard||match?.mode==='sol'&&match?.seat===-1)){
@@ -437,7 +430,7 @@ class ChallengeLobby {
   openNameEditor(back){
     const session=this.activeSession();
     if(!session||!this.info?.enabled)return;
-    this.show('PLAYER NAME','<div class="nameSlot"></div><p>Sign a free message to update your name for future matches. No SOL moves.</p>',[
+    this.show('PLAYER NAME','<div class="nameSlot"></div><p>Sign a message to update your name for future matches. No transfer.</p>',[
       ['Save name',async rev=>{
         const name=this.playerName(false);
         if(name!==session.name){
@@ -465,7 +458,7 @@ class ChallengeLobby {
     edit.onclick=event=>{event.stopPropagation();this.openNameEditor(back)};
     slot.append(edit);
   }
-  openSignIn({title='CONNECT WALLET',subtitle='Free signature on Solana Mainnet. No SOL moves to sign in.',reRender=true,onSignedIn}={}){
+  openSignIn({title='CONNECT WALLET',subtitle='Sign-in only. No transfer.',reRender=true,onSignedIn}={}){
     this.closeSignIn?.();
     const rev=this.version;
     const backdrop=document.createElement('div');
@@ -475,9 +468,9 @@ class ChallengeLobby {
       <p class="wsSub"></p>
       <div class="wsField">
         <div class="wsLabelRow"><label for="wsHandle">Player handle</label><span class="wsHint">2–12 letters, numbers or _</span></div>
-        <input id="wsHandle" maxlength="12" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Your handle">
+        <input id="wsHandle" maxlength="12" autocomplete="off" autocapitalize="none" spellcheck="false">
       </div>
-      <div class="wsSection"><div class="wsLabel">Choose wallet</div><div class="wsWallets"></div></div>
+      <div class="wsWallets"></div>
       <div class="wsAccounts" hidden></div>
       <div class="wsStatus" role="status" aria-live="polite"></div>
       <div class="wsAlt" hidden></div>
@@ -502,7 +495,7 @@ class ChallengeLobby {
       altBox.hidden=false;
       const freeBtn=document.createElement('button');
       freeBtn.type='button';freeBtn.className='wsFreeBtn';
-      freeBtn.textContent='Play Free 1v1 (no wallet needed)';
+      freeBtn.textContent='Play Free 1v1';
       freeBtn.onclick=()=>{close(true);this.configure()};
       altBox.append(freeBtn);
     };
@@ -551,7 +544,7 @@ class ChallengeLobby {
         let account=forcedAddress?pool.find(a=>a.address===forcedAddress):
           pool.find(a=>a.address===selectedAddr&&a.address!==this.info?.feeWallet)||pool.find(a=>a.address!==this.info?.feeWallet);
         if(!account){
-          setStatus('1/3 Connecting to '+w.name+'…','progress');
+          setStatus('Connecting to '+w.name+'…','progress');
           const res=await w.features['standard:connect'].connect();
           if(rev!==this.version||!backdrop.isConnected)return;
           pool=mainnet(res?.accounts||w.accounts);
@@ -568,14 +561,14 @@ class ChallengeLobby {
         selectedAddr=account.address;
         const nonce=this.info?.nonce||(await this.request('lobby')).nonce;
         if(rev!==this.version||!backdrop.isConnected)return;
-        setStatus('2/3 Sign free login message in '+w.name+' (no SOL moves)…','progress');
+        setStatus('Approve sign-in in '+w.name+'…','progress');
         const time=Math.floor(Date.now()+(this.offset||0));
         const message=new TextEncoder().encode('nukecubafromorbit.com\nSign in for Mainnet PvP. No transfer.\n'+nonce+'\n'+time);
         const [{signature}]=await w.features['solana:signMessage'].signMessage({account,message});
         if(rev!==this.version||!backdrop.isConnected)return;
         if(w.accounts?.length&&!w.accounts.some(a=>a.address===account.address&&a.chains.includes('solana:mainnet')))
           throw Error('Wallet account changed during sign-in. Try again.');
-        setStatus('3/3 Checking Mainnet balance…','progress');
+        setStatus('Checking balance…','progress');
         const login={wallet:account.address,time,signature:btoa(String.fromCharCode(...signature))};
         const info=await this.request('presence',{mode:'sol',name,login});
         if(rev!==this.version||!backdrop.isConnected)return;
@@ -623,9 +616,13 @@ class ChallengeLobby {
         btn.type='button';btn.className='wsAccountBtn';
         if(blocked){btn.disabled=true;btn.dataset.disabledReason='fee'}
         const addr=document.createElement('code');addr.textContent=shortWallet(a.address);addr.title=a.address;
-        const tag=document.createElement('span');
-        tag.textContent=blocked?'Fee wallet · Excluded':a.label||'Sign in ›';
-        btn.append(addr,tag);
+        btn.append(addr);
+        const label=blocked?'Fee wallet':a.label;
+        if(label){
+          const tag=document.createElement('span');
+          tag.textContent=label;
+          btn.append(tag);
+        }
         btn.onclick=()=>attemptSignIn(w,a.address);
         list.append(btn);
       }
@@ -639,7 +636,7 @@ class ChallengeLobby {
         accountsBox.hidden=true;
         const empty=document.createElement('div');
         empty.className='wsEmpty';
-        empty.textContent='No Solana wallet detected in this browser. Open this page in your wallet app or enable a Solana extension.';
+        empty.textContent='No Solana wallet found. Open in Phantom or Solflare, or enable a browser extension.';
         walletsBox.append(empty);
         const url=encodeURIComponent(location.href),ref=encodeURIComponent(location.origin);
         const links=[
@@ -671,7 +668,7 @@ class ChallengeLobby {
         if(iconUrl){
           const img=document.createElement('img');img.src=iconUrl;img.alt='';img.className='wsIcon';
           btn.append(img);
-        }else btn.insertAdjacentHTML('beforeend',WALLET_ICON_SVG);
+        }
         const meta=document.createElement('span');meta.className='wsWalletMeta';
         const nm=document.createElement('b');nm.textContent=w.name;
         meta.append(nm);
@@ -679,22 +676,17 @@ class ChallengeLobby {
           const sub=document.createElement('small');sub.textContent=shortWallet(avail[0].address);
           meta.append(sub);
         }else if(avail.length>1){
-          const sub=document.createElement('small');sub.textContent=avail.length+' accounts ready';
+          const sub=document.createElement('small');sub.textContent=avail.length+' accounts';
           meta.append(sub);
         }else if(blocked){
-          const sub=document.createElement('small');sub.textContent='Fee wallet active — switch account';
+          const sub=document.createElement('small');sub.textContent='Fee wallet active. Switch accounts.';
           meta.append(sub);
         }
         btn.append(meta);
-        const chip=document.createElement('span');
-        chip.className='wsChip'+(avail.length?' ready':blocked?' warn':'');
-        chip.textContent=avail.length?'Sign in ›':blocked?'Switch':'Connect ›';
-        btn.append(chip);
         btn.onclick=()=>{
           selectedProvider=w;
           if(avail.length>1){
             renderAccounts(w);
-            setStatus('Choose which '+w.name+' account to sign in with.');
             return;
           }
           attemptSignIn(w);
